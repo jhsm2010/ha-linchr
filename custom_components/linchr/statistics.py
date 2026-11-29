@@ -54,15 +54,18 @@ async def async_import_orders(
     device_id: str,
     name: str,
     rows: list[dict[str, Any] | None],
-) -> None:
-    """把订单明细写入长期统计；每次重算先清空旧点，避免重复。"""
+) -> bool:
+    """把订单明细写入长期统计；每次重算先清空旧点，避免重复。
+
+    返回是否真的写入了数据点。
+    """
     if "recorder" not in hass.config.components:
         _LOGGER.debug("未启用 recorder，跳过充电明细统计导入")
-        return
+        return False
 
     points = order_statistic_points(rows)
     if not points:
-        return
+        return False
 
     from homeassistant.components.recorder import get_instance
     from homeassistant.components.recorder.statistics import (
@@ -98,5 +101,6 @@ async def async_import_orders(
         async_add_external_statistics(hass, _metadata(device_id, name), payload)
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("写入充电明细统计 %s 失败：%s", sid, err)
-        return
+        return False
     _LOGGER.info("充电明细统计已更新：%s，共 %s 个数据点", sid, len(payload))
+    return True

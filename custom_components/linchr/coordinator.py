@@ -393,6 +393,12 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         )
 
     def _lifetime_needs_refresh(self) -> bool:
+        # 缓存里没有成功写入统计的标记时，即使汇总还在有效期内也要重算一次，
+        # 否则升级到带统计功能的版本后永远补不上统计表。
+        if "recorder" in self.hass.config.components and not self._lifetime.get(
+            "stats_written"
+        ):
+            return True
         if int(self._lifetime.get("years") or 0) != self._history_years:
             return True
         updated = parse_iso_datetime(self._lifetime.get("updated"))
@@ -445,13 +451,21 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             self.async_set_updated_data(self.data)
 
         # 明细写入长期统计，供折线图卡片使用（实体本身不变）
+        written = 0
         for device_id, rows in rows_by_device.items():
             info = devices.get(device_id) or {}
             name = str(info.get("deviceName") or info.get("deviceSN") or device_id)
             try:
-                await async_import_orders(self.hass, device_id, name, rows)
+                if await async_import_orders(self.hass, device_id, name, rows):
+                    written += 1
             except Exception as err:  # noqa: BLE001 - 统计写入失败不影响实体
                 _LOGGER.warning("写入 %s 充电明细统计失败：%s", device_id, err)
+
+        # 记一次尝试结果：成功记时间，失败记 failed，避免每次启动都重拉
+        self._lifetime["stats_written"] = (
+            datetime.now().isoformat(timespec="seconds") if written else "failed"
+        )
+        await self._store.async_save(self._lifetime)
 
     async def _async_fetch_all_orders(
         self, device_id: str, info: dict[str, Any]
