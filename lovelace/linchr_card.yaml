@@ -1,0 +1,186 @@
+##############################################################################
+# 领充 Linchr 充电桩 · Lovelace 卡片
+#
+# 用法：
+#   1. 仪表盘右上角「编辑」→「+ 添加卡片」→「手动」→ 贴下面的 YAML。
+#   2. 把占位符换成你自己的实体 / 统计 id：
+#      · 实体：设置 → 设备与服务 → 实体，搜「领充」或你的桩名（如“五菱定制交流桩”），
+#        形如 sensor.wu_ling_ding_zhi_jiao_liu_zhuang_xxx。
+#      · 统计 id：形如 linchr:2535c329_6118_4ba1_96fc_58abbadf8d4f_energy
+#        （本桩的值已填好；换桩时在「设置 → 系统 → 统计」里搜 linchr 复制）。
+#
+# 三套配置：
+#   A. 零依赖版（只用 HA 内建卡片，statistics-graph 画折线）
+#   B. 精致版（需要 HACS 前端：apexcharts-card + card-mod，渐变面积 + 圆角玻璃感）
+#   C. 极简单卡（只放一条折线，塞进侧栏 / 小屏）
+##############################################################################
+
+# ─────────────────────────────────────────────────────────────────────────────
+# A. 零依赖版：顶部 4 块概览 + 充电明细折线（内建 statistics-graph）
+# ─────────────────────────────────────────────────────────────────────────────
+type: vertical-stack
+cards:
+  - type: grid
+    columns: 4
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.xxxx_充电状态
+        name: 状态
+        icon: mdi:ev-station
+        color: green
+        vertical: true
+        hide_state: false
+      - type: tile
+        entity: sensor.xxxx_实时功率
+        name: 实时功率
+        icon: mdi:flash
+        color: amber
+        vertical: true
+      - type: tile
+        entity: sensor.xxxx_累计充电电量
+        name: 累计电量
+        icon: mdi:battery-heart-variant
+        color: teal
+        vertical: true
+      - type: tile
+        entity: sensor.xxxx_物联网卡剩余天数
+        name: 流量卡剩余
+        icon: mdi:sim
+        color: blue
+        vertical: true
+
+  - type: statistics-graph
+    title: 充电明细（每单电量）
+    icon: mdi:chart-line
+    chart_type: line
+    period: day
+    days_to_show: 90
+    stat_types:
+      - change
+    entities:
+      - entity: linchr:2535c329_6118_4ba1_96fc_58abbadf8d4f_energy
+        name: 每单电量
+    # 旧版 HA（<2024.8）如提示 stat_types 非法，改成：
+    # stat_type: change
+
+  - type: entities
+    title: 实时
+    state_color: true
+    entities:
+      - entity: sensor.xxxx_当前电价
+        name: 当前电价
+      - entity: sensor.xxxx_预约时段
+        name: 预约时段
+      - entity: switch.xxxx_预约充电
+        name: 预约充电
+      - entity: switch.xxxx_设备锁定
+        name: 设备锁定
+      - entity: sensor.xxxx_电池电量
+        name: 电池电量
+
+# ─────────────────────────────────────────────────────────────────────────────
+# B. 精致版（替换 A 里的折线卡片；需要 HACS:
+#    apexcharts-card、card-mod。整张卡是 16 圆角 + 渐变底 + 柔和投影）
+# ─────────────────────────────────────────────────────────────────────────────
+# type: custom:apexcharts-card
+# graph_span: 90d
+# span:
+#   start: day
+# header:
+#   show: true
+#   title: 充电明细
+#   show_states: true
+#   colorize_states: true
+#   standard_format: true
+# now:
+#   show: false
+# apex_config:
+#   chart:
+#     height: 250
+#     toolbar: { show: false }
+#     background: transparent
+#     animations: { enabled: true, speed: 800 }
+#   stroke:
+#     curve: smooth
+#     width: 2.4
+#   markers:
+#     size: 0
+#     hover: { size: 4 }
+#   fill:
+#     type: gradient
+#     gradient:
+#       shadeIntensity: 1
+#       opacityFrom: 0.55
+#       opacityTo: 0.04
+#       stops: [0, 85, 100]
+#   grid:
+#     borderColor: rgba(148, 163, 184, 0.22)
+#     strokeDashArray: 4
+#     padding: { left: 8, right: 8 }
+#   xaxis:
+#     labels: { datetimeUTC: false }
+#     axisBorder: { show: false }
+#     axisTicks: { show: false }
+#   yaxis:
+#     decimalsInFloat: 1
+#   legend:
+#     show: false
+# series:
+#   - entity: linchr:2535c329_6118_4ba1_96fc_58abbadf8d4f_energy
+#     name: 每单电量
+#     type: line
+#     color: "#10b981"
+#     unit: kWh
+#     statistics:
+#       type: change
+#       period: day
+#     group_by:
+#       func: sum
+#       duration: 1d
+#     show:
+#       datalabels: false
+#       legend_value: false
+#     extend_to: false
+# card_mod:
+#   style: |
+#     ha-card {
+#       border-radius: 18px;
+#       border: 1px solid rgba(148, 163, 184, 0.18);
+#       background:
+#         radial-gradient(120% 100% at 0% 0%, rgba(16, 185, 129, 0.14), transparent 55%),
+#         radial-gradient(120% 100% at 100% 0%, rgba(59, 130, 246, 0.12), transparent 55%),
+#         var(--card-background-color);
+#       box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
+#       padding: 6px 8px;
+#     }
+#     ha-card .card-header {
+#       padding: 10px 10px 2px;
+#       font-weight: 600;
+#       letter-spacing: 0.2px;
+#     }
+#     apexcharts-card, .apexcharts-canvas { background: transparent; }
+#     .apexcharts-tooltip {
+#       border: none !important;
+#       border-radius: 12px !important;
+#       box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25) !important;
+#       backdrop-filter: blur(8px);
+#     }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# C. 极简单卡（不需要统计图表，一屏放 30 天折线）
+# ─────────────────────────────────────────────────────────────────────────────
+# type: statistics-graph
+# title: 近 30 天充电
+# chart_type: line
+# period: day
+# days_to_show: 30
+# stat_types: [change]
+# entities:
+#   - linchr:2535c329_6118_4ba1_96fc_58abbadf8d4f_energy
+# card_mod:
+#   style: |
+#     ha-card {
+#       border-radius: 16px;
+#       background: linear-gradient(160deg, rgba(16,185,129,.10), transparent 60%), var(--card-background-color);
+#     }

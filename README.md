@@ -192,6 +192,8 @@ series:
       period: day
 ```
 
+现成的整套仪表盘卡片（概览 + 折线 + 实时）在 [`lovelace/linchr_card.yaml`](lovelace/linchr_card.yaml)，含零依赖版与 apexcharts + card-mod 精致版，直接复制到仪表盘「手动」添加即可。
+
 ## 写入的回读延迟
 
 抓包里可以看到：写入 `SetParameters` 后立刻读 `GetXxxSwitch`，返回的仍是**旧值**（例如设 `106013=0` 后读回 `"1"`，设 `106012=1` 后读回 `"0"`）。说明云端受理与设备回读之间有延迟。
