@@ -13,6 +13,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
+    EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -199,6 +200,41 @@ SENSORS: tuple[LinchrSensorDescription, ...] = (
         icon="mdi:history",
         value_fn=lambda gun: gun.last_session_energy,
     ),
+    LinchrSensorDescription(
+        key="card_expiry",
+        translation_key="card_expiry",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:sim",
+        value_fn=lambda gun: gun.card_expiry,
+    ),
+    LinchrSensorDescription(
+        key="card_days_left",
+        translation_key="card_days_left",
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:calendar-remove",
+        value_fn=lambda gun: gun.card_days_left,
+    ),
+    LinchrSensorDescription(
+        key="lifetime_energy",
+        translation_key="lifetime_energy",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        suggested_display_precision=1,
+        icon="mdi:battery-heart-variant",
+        value_fn=lambda gun: gun.lifetime_energy,
+    ),
+    LinchrSensorDescription(
+        key="lifetime_sessions",
+        translation_key="lifetime_sessions",
+        state_class=SensorStateClass.TOTAL,
+        icon="mdi:counter",
+        value_fn=lambda gun: gun.lifetime_sessions,
+    ),
 )
 
 
@@ -254,16 +290,33 @@ class LinchrSensor(CoordinatorEntity[LinchrCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         gun = self._gun
-        if gun is None or self.entity_description.key != "status":
+        if gun is None:
             return None
-        return {
-            "gun_status": gun.realtime.get("gunStatus"),
-            "charge_status": gun.realtime.get("chargeStatus"),
-            "gun_name": gun.realtime.get("gunName"),
-            "gun_type": gun.realtime.get("gunType"),
-            "device_code": gun.realtime.get("deviceCode"),
-            "last_connect_time": gun.realtime.get("lastConnectTime"),
-        }
+        key = self.entity_description.key
+        if key == "status":
+            return {
+                "gun_status": gun.realtime.get("gunStatus"),
+                "charge_status": gun.realtime.get("chargeStatus"),
+                "gun_name": gun.realtime.get("gunName"),
+                "gun_type": gun.realtime.get("gunType"),
+                "device_code": gun.realtime.get("deviceCode"),
+                "last_connect_time": gun.realtime.get("lastConnectTime"),
+            }
+        if key == "lifetime_energy":
+            return {
+                "by_year": gun.lifetime_by_year,
+                "first_session": gun.lifetime.get("first"),
+                "last_session": gun.lifetime.get("last"),
+                "updated": gun.lifetime.get("updated"),
+            }
+        if key == "card_days_left":
+            return {
+                "iccid": gun.info.get("iccid"),
+                "alert": gun.traffic.get("falg"),
+                "message": gun.traffic.get("info"),
+                "checked_at": gun.traffic.get("time"),
+            }
+        return None
 
     @property
     def device_info(self) -> DeviceInfo:

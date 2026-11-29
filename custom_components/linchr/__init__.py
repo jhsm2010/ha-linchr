@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -16,6 +17,8 @@ from .const import (
     CONF_PASSWORD_MD5,
     CONF_PHONE,
     CONF_SCAN_INTERVAL,
+    CONF_TOKEN,
+    CONF_USER_UUID,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     WEB_URL,
@@ -33,9 +36,16 @@ type LinchrConfigEntry = ConfigEntry[LinchrCoordinator]
 async def async_setup_entry(hass: HomeAssistant, entry: LinchrConfigEntry) -> bool:
     """登录领充账号，初始化协调器并加载实体平台。"""
     session = async_get_clientsession(hass)
-    api = LinchrApi(session, entry.data[CONF_PHONE], entry.data[CONF_PASSWORD_MD5])
+    api = LinchrApi(
+        session,
+        entry.data[CONF_PHONE],
+        entry.data[CONF_PASSWORD_MD5],
+        token=entry.data.get(CONF_TOKEN),
+        user_uuid=entry.data.get(CONF_USER_UUID),
+    )
     try:
-        await api.async_login()
+        # 缓存令牌+uuid 可用时零登录；令牌过期会在请求内自动重登
+        await api.async_get_devices()
     except LinchrAuthError as err:
         raise ConfigEntryAuthFailed(str(err)) from err
     except LinchrApiError as err:
@@ -60,6 +70,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LinchrConfigEntry) -> bo
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
+    # 首次配置：本地无历史缓存时后台拉取全部年份充电记录
+    await coordinator.async_ensure_lifetime()
     return True
 
 
@@ -85,5 +98,10 @@ async def async_remove_config_entry_device(
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: LinchrConfigEntry) -> None:
-    """扫描间隔变更后重载。"""
-    await hass.config_entries.async_reload(entry.entry_id)
+    """仅扫描间隔变化时重载，避免令牌写回触发无谓重启。"""
+    coordinator: LinchrCoordinator | None = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        return
+    interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+    if coordinator.update_interval != timedelta(seconds=interval):
+        await hass.config_entries.async_reload(entry.entry_id)

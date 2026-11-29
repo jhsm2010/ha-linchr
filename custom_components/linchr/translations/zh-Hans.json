@@ -107,6 +107,18 @@
       },
       "last_session_energy": {
         "name": "最近一单电量"
+      },
+      "card_expiry": {
+        "name": "物联网卡到期时间"
+      },
+      "card_days_left": {
+        "name": "物联网卡剩余天数"
+      },
+      "lifetime_energy": {
+        "name": "累计充电电量"
+      },
+      "lifetime_sessions": {
+        "name": "累计充电次数"
       }
     },
     "binary_sensor": {

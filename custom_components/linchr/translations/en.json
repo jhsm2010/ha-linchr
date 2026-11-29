@@ -107,6 +107,18 @@
       },
       "last_session_energy": {
         "name": "Last session energy"
+      },
+      "card_expiry": {
+        "name": "IoT card expiry"
+      },
+      "card_days_left": {
+        "name": "IoT card days left"
+      },
+      "lifetime_energy": {
+        "name": "Lifetime energy"
+      },
+      "lifetime_sessions": {
+        "name": "Lifetime sessions"
       }
     },
     "binary_sensor": {

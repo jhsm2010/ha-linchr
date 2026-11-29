@@ -1,4 +1,4 @@
-"""数据协调器：轮询领充云平台并缓存为实体可用的数据结构。"""
+"""数据协调器：轮询领充云平台、鉴权自愈、全部年份历史汇总。"""
 from __future__ import annotations
 
 import asyncio
@@ -10,16 +10,30 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import LinchrApi, LinchrApiError, LinchrAuthError, LinchrError
-from .const import DOMAIN, ORDER_REFRESH_SECONDS
+from .const import (
+    AUTH_RETRY_LIMIT,
+    CONF_TOKEN,
+    CONF_USER_UUID,
+    DOMAIN,
+    LIFETIME_MAX_PAGES_PER_YEAR,
+    LIFETIME_REFRESH_SECONDS,
+    ORDER_REFRESH_SECONDS,
+    STORAGE_KEY_TEMPLATE,
+    STORAGE_VERSION,
+)
 from .util import (
+    days_until,
     gun_status_key,
     order_stats,
+    parse_card_expiry,
     parse_duration_minutes,
     parse_iso_datetime,
     reserve_window,
+    summarize_orders,
     switch_is_on,
 )
 
@@ -37,6 +51,8 @@ class LinchrGunData:
     switches: dict[str, bool | None] = field(default_factory=dict)
     orders: dict[str, Any] = field(default_factory=dict)
     orders_at: datetime | None = None
+    traffic: dict[str, Any] = field(default_factory=dict)
+    lifetime: dict[str, Any] = field(default_factory=dict)
 
     @property
     def device_id(self) -> str:
@@ -102,6 +118,34 @@ class LinchrGunData:
     def last_session_energy(self) -> float | None:
         return order_stats(self.orders)[2]
 
+    # ---- 物联网卡 ----
+    @property
+    def card_expiry(self) -> datetime | None:
+        return parse_card_expiry(self.traffic.get("info"))
+
+    @property
+    def card_days_left(self) -> int | None:
+        return days_until(self.card_expiry)
+
+    # ---- 全部年份历史 ----
+    @property
+    def lifetime_energy(self) -> float | None:
+        value = self.lifetime.get("total_energy")
+        try:
+            return float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    @property
+    def lifetime_sessions(self) -> int | None:
+        value = self.lifetime.get("sessions")
+        return int(value) if isinstance(value, (int, float)) else None
+
+    @property
+    def lifetime_by_year(self) -> dict[str, Any]:
+        value = self.lifetime.get("by_year")
+        return value if isinstance(value, dict) else {}
+
 
 class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
     """按扫描间隔刷新所有桩。"""
@@ -126,17 +170,32 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self._orders_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
         self._known_ids: set[str] = set()
         self._initialized = False
+        self._auth_failures = 0
+        self._store: Store = Store(
+            hass, STORAGE_VERSION, STORAGE_KEY_TEMPLATE.format(entry_id=entry.entry_id)
+        )
+        self._lifetime: dict[str, Any] = {}
+        self._lifetime_task: asyncio.Task | None = None
+        self._lifetime_loaded = False
 
     # ---- 对外辅助 ----
     def device_info_raw(self, device_id: str) -> dict[str, Any]:
         return self._device_info.get(device_id, {})
 
+    def lifetime_for(self, device_id: str) -> dict[str, Any]:
+        devices = self._lifetime.get("devices")
+        if isinstance(devices, dict):
+            summary = devices.get(device_id)
+            if isinstance(summary, dict):
+                return summary
+        return {}
+
     # ---- 刷新 ----
     async def _async_update_data(self) -> dict[str, LinchrGunData]:
         try:
-            devices = await self.api.async_get_devices()
-        except LinchrAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+            devices = await self._async_devices_with_retry()
+        except ConfigEntryAuthFailed:
+            raise
         except LinchrApiError as err:
             raise UpdateFailed(str(err)) from err
 
@@ -168,13 +227,62 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
 
         self._known_ids = set(self._device_info)
         self._initialized = True
+        self._sync_token()
         return data
+
+    async def _async_devices_with_retry(self) -> list[dict[str, Any]]:
+        """鉴权失效时先自动重新登录再试；连续失败才走重新认证流程。"""
+        try:
+            return await self.api.async_get_devices()
+        except LinchrAuthError as err:
+            self._auth_failures += 1
+            if self._auth_failures >= AUTH_RETRY_LIMIT:
+                self._auth_failures = 0
+                raise ConfigEntryAuthFailed(f"连续 {AUTH_RETRY_LIMIT} 次登录失败：{err}") from err
+
+            _LOGGER.warning(
+                "领充令牌失效（%s），第 %s 次自动重新登录", err, self._auth_failures
+            )
+            self.api.invalidate_token()
+            try:
+                await self.api.async_login()
+                devices = await self.api.async_get_devices()
+            except LinchrAuthError as retry_err:
+                raise UpdateFailed(f"自动重新登录失败：{retry_err}") from retry_err
+            except LinchrApiError as retry_err:
+                raise UpdateFailed(f"自动重新登录失败：{retry_err}") from retry_err
+            self._auth_failures = 0
+            _LOGGER.info("领充自动重新登录成功")
+            return devices
+
+    def _sync_token(self) -> None:
+        """令牌与 uuid 变化时写入配置条目，减少下次启动的登录次数。"""
+        token = self.api.token
+        uuid = self.api.user_uuid
+        data = dict(self.entry.data)
+        changed = False
+        if token and data.get(CONF_TOKEN) != token:
+            data[CONF_TOKEN] = token
+            changed = True
+        if uuid and data.get(CONF_USER_UUID) != uuid:
+            data[CONF_USER_UUID] = uuid
+            changed = True
+        if changed:
+            self.hass.config_entries.async_update_entry(self.entry, data=data)
 
     async def _async_fetch_gun(self, device_id: str) -> LinchrGunData:
         snapshot = await self.api.async_get_gun_snapshot(device_id)
+        info = self._device_info[device_id]
         orders, orders_at = await self._async_orders(device_id)
+        traffic: dict[str, Any] = {}
+        try:
+            traffic = await self.api.async_get_traffic_card(str(info.get("deviceSN") or ""))
+        except LinchrAuthError:
+            raise
+        except LinchrError as err:
+            _LOGGER.debug("读取物联网卡信息失败：%s", err)
         return LinchrGunData(
-            info=self._device_info[device_id],
+            info=info,
             realtime=snapshot.get("realtime", {}),
             power_info=snapshot.get("power_info", {}),
             reserve=snapshot.get("reserve", {}),
@@ -186,6 +294,8 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             },
             orders=orders,
             orders_at=orders_at,
+            traffic=traffic,
+            lifetime=self.lifetime_for(device_id),
         )
 
     async def _async_orders(self, device_id: str) -> tuple[dict[str, Any], datetime | None]:
@@ -204,3 +314,98 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             return {}, None
         self._orders_cache[device_id] = (now, orders)
         return orders, now
+
+    # ---- 全部年份历史 ----
+    async def async_ensure_lifetime(self) -> None:
+        """首次配置时载入本地缓存，缺失或过期则后台全量拉取所有年份。"""
+        if not self._lifetime_loaded:
+            stored = await self._store.async_load()
+            if isinstance(stored, dict) and isinstance(stored.get("devices"), dict):
+                self._lifetime = stored
+            self._lifetime_loaded = True
+            self._apply_lifetime()
+
+        if not self._lifetime_needs_refresh():
+            return
+        if self._lifetime_task is not None and not self._lifetime_task.done():
+            return
+        _LOGGER.info("开始拉取领充全部年份充电记录")
+        self._lifetime_task = self.hass.async_create_background_task(
+            self._async_refresh_lifetime(), name="linchr-lifetime-history"
+        )
+
+    def _lifetime_needs_refresh(self) -> bool:
+        updated = parse_iso_datetime(self._lifetime.get("updated"))
+        if updated is None:
+            return True
+        if updated.tzinfo is None:
+            updated = updated.astimezone()
+        return (datetime.now(timezone.utc) - updated).total_seconds() >= LIFETIME_REFRESH_SECONDS
+
+    async def _async_refresh_lifetime(self) -> None:
+        devices = dict(self._device_info)
+        if not devices:
+            try:
+                devices = {str(d["deviceid"]): d for d in await self.api.async_get_devices()}
+            except LinchrError as err:
+                _LOGGER.debug("拉取历史前获取设备列表失败：%s", err)
+                return
+
+        summaries: dict[str, dict[str, Any]] = {}
+        for device_id, info in devices.items():
+            try:
+                rows = await self._async_fetch_all_orders(device_id, info)
+            except LinchrAuthError:
+                raise
+            except LinchrError as err:
+                _LOGGER.debug("拉取 %s 全部历史失败：%s", device_id, err)
+                continue
+            summary = summarize_orders(rows)
+            summary["updated"] = datetime.now().isoformat(timespec="seconds")
+            summaries[device_id] = summary
+            _LOGGER.info(
+                "领充历史汇总 %s：%s 单 / %s kWh",
+                device_id,
+                summary["sessions"],
+                summary["total_energy"],
+            )
+
+        if not summaries:
+            return
+        self._lifetime = {
+            "updated": datetime.now().isoformat(timespec="seconds"),
+            "devices": summaries,
+        }
+        await self._store.async_save(self._lifetime)
+        self._apply_lifetime()
+        if self.data:
+            self.async_set_updated_data(self.data)
+
+    async def _async_fetch_all_orders(
+        self, device_id: str, info: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        now = datetime.now()
+        band = parse_iso_datetime(info.get("bandTime"))
+        start_year = min(band.year if band else now.year - 2, now.year)
+        rows: list[dict[str, Any]] = []
+        for year in range(start_year, now.year + 1):
+            collected = 0
+            for page in range(1, LIFETIME_MAX_PAGES_PER_YEAR + 1):
+                data = await self.api.async_get_order_page(
+                    device_id,
+                    datetime(year, 1, 1),
+                    datetime(year, 12, 31, 23, 59, 59),
+                    page_index=page,
+                    page_count=100,
+                )
+                items = data.get("orderList") or []
+                rows.extend(items)
+                collected += len(items)
+                total = int(data.get("total") or 0)
+                if not items or collected >= total:
+                    break
+        return rows
+
+    def _apply_lifetime(self) -> None:
+        for device_id, gun in (self.data or {}).items():
+            gun.lifetime = self.lifetime_for(device_id)

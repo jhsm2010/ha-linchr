@@ -2,7 +2,7 @@
 
 基于 `web.linchr.com.cn/v1/appserver/api` 的自定义集成（custom_components）。这套接口与领充 APP 使用的是同一套云端 API，登录后以 `token` 请求头访问，属于**云端轮询（cloud_polling）** 类型。
 
-当前版本（1.1.0）支持**读取状态 + 写开关与预约时段**；启动/停止充电的接口在抓包中未出现，因此没有实现。
+当前版本（1.2.0）支持**读取状态 + 写开关与预约时段 + 物联网卡到期/历年累计统计**；启动/停止充电的接口在抓包中未出现，因此没有实现。
 
 ## 安装
 
@@ -47,6 +47,8 @@
 | 最近插枪时间 | `lastConnectTime` | 时间戳 |
 | 周期统计电量 / 次数 / 平均电量 | `GetPowerInfo` 的 `power` / `count` / `averagePower` | kWh / 次 / kWh |
 | 近 7 天充电电量 / 次数 / 最近一单电量 | `GetHistoryOrder` 订单汇总 | kWh / 次 / kWh |
+| 累计充电电量 / 累计充电次数 | 历年订单全量汇总（见下文） | kWh / 次 |
+| 物联网卡到期时间 / 剩余天数（诊断） | `trafficcard/querycardendtime` 的 `info` 文本 | 时间戳 / 天 |
 
 **二进制传感器**
 
@@ -87,6 +89,58 @@
 
 令牌失效（HTTP 401/403 或响应 `code != 1` 且消息含「登录/过期/失效」）时会自动重新登录并重试一次，并发请求共用同一次登录；连续失败会触发 HA 的重新认证流程。
 
+## 物联网卡（流量卡）
+
+`GET /trafficcard/querycardendtime?devicecode=<设备SN>&phone=<账号手机号>`，返回
+
+```json
+{"time": "2026-11-30T01:08:47+08:00", "falg": false, "info": "…到期时间:09/30/2027 23:59:59…"}
+```
+
+`falg` 是云端给出的到期告警位，`info` 是给用户看的整段中文提示。集成从 `info` 里用正则提取「到期时间:MM/DD/YYYY HH:MM:SS」，转成带时区的时间戳：
+
+- `sensor.物联网卡到期时间`：时间戳（`device_class: timestamp`），可直接拿去写自动化。
+- `sensor.物联网卡剩余天数`：与当前时间的差值，属性里带 ICCID、原始提示文案、`falg` 告警位与查询时间。
+
+示例自动化：剩余天数低于 60 天时提醒续费。
+
+```yaml
+automation:
+  - alias: 充电桩物联网卡续费提醒
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.xxxx_iot_card_days_left
+        below: 60
+    action:
+      - service: notify.persistent_notification
+        data:
+          title: 充电桩物联网卡即将到期
+          message: >-
+            距离到期还有 {{ states('sensor.xxxx_iot_card_days_left') }} 天，
+            请及时续费，否则远程控制会失效。
+```
+
+## 令牌缓存与自动重登
+
+登录接口的 `token` 有效期有限，但没必要每次启动都登录：
+
+1. 首次配置登录后，把 `token` 与 `useruuid` 一起写回配置条目（`entry.data`）。
+2. 后续启动直接用缓存令牌拉设备列表，**正常情况零登录**；只有当令牌确实过期（服务端返回 401/403 或业务码提示登录失效）才重新登录一次，`_request` 内部带锁，并发请求共享同一次重登。
+3. 重登成功后新令牌再写回配置条目。扫描间隔不变时不会因此触发重载（update listener 只在选项里的间隔变化才 reload），避免"写回 → 重载 → 再登录"的死循环。
+4. 连续 3 次重登都失败（`AUTH_RETRY_LIMIT`）说明密码已改或被风控，抛 `ConfigEntryAuthFailed`，HA 会在集成卡片上提示重新认证，输入新密码即可，旧令牌自动作废。
+
+## 历年累计（首次配置全量拉取）
+
+`Order/GetHistoryOrder` 支持任意时间区间，所以累计统计的做法是：
+
+1. 首次配置（或本地没有缓存）时，按 `bandTime`（设备入网时间）的年份逐年拉取，每年最多 20 页 × 100 条，直到累计条数达到服务端返回的 `total`。
+2. 汇总结果写入 `homeassistant.helpers.storage.Store`（key 为 `linchr.<entry_id>.lifetime`），保存设备维度的：
+   `total_energy`、`sessions`、`by_year`（每年电量/次数）、`first`/`last`（首末单时间）、`updated`。
+3. 之后每 24 小时（`LIFETIME_REFRESH_SECONDS`）在后台增量重算一次；`by_year` 与首末单时间挂在 `累计充电电量` 实体的属性里，可直接用于报表。
+4. 全部年份按订单 `starttime` 归年，跨零点的单归入开始那天所属的年份。
+
+实测同一账号（入网 2024-09，截至 2026-11-29）累计为 **283 单 / 5074.107 kWh**，分年 2024 822.608、2025 2200.06、2026 2051.439 kWh，可作为口径参照。
+
 ## 写入的回读延迟
 
 抓包里可以看到：写入 `SetParameters` 后立刻读 `GetXxxSwitch`，返回的仍是**旧值**（例如设 `106013=0` 后读回 `"1"`，设 `106012=1` 后读回 `"0"`）。说明云端受理与设备回读之间有延迟。
@@ -100,6 +154,12 @@
 - `chargeStatus`、`gunStatus` 的状态码含义部分来自实测推断（`gunStatus=4` 与插枪时间同步更新，判为「已插枪待机」）。如与实车不符，改 `util.py` 里的 `CHARGE_STATUS_MAP` / `GUN_STATUS_MAP`，原始码保留在实体属性 `gun_status`、`charge_status` 中。
 - `soc` 对交流桩通常无 BMS 数据，未充电时恒为 0，故在未充电阶段置为不可用。
 - 周期统计电量（`GetPowerInfo`）的统计周期由服务端决定，文档未明确，按测量值呈现，不参与能源面板累加。
+- 物联网卡到期时间是从 `info` 中文文案里正则提取的（`到期时间:MM/DD/YYYY HH:MM:SS`），云端改了文案格式就会解析不到，此时两个卡片实体为空，剩余天数为 `None`；接口本身未返回结构化到期字段。
+- 累计统计依赖订单接口分页，单年订单超过 2000 条（20 页 × 100）会被截断；正常家用桩远达不到。
+
+## 从 1.1.0 升级
+
+无需任何手工操作：升级后重启 Home Assistant，集成会在后台补登录令牌缓存与历年统计（首次统计需拉取历史订单，视订单量约 10–60 秒完成，期间不影响其它实体）。新增的 4 个实体自动出现在设备页的「诊断」区（到期时间、剩余天数）与主区（累计电量、累计次数）。
 
 ## 从 1.0.0 升级
 
@@ -126,11 +186,11 @@ python scripts\live_check.py --phone 13800000000 --password "明文密码" --ord
 ```
 custom_components/linchr/
 ├── __init__.py        # 入口：登录、协调器、账号设备
-├── api.py             # HTTP 客户端、token 复用与重登、读写接口
+├── api.py             # HTTP 客户端、token 复用与重登、流量卡、全量订单分页
 ├── config_flow.py     # 登录 / 重新认证 / 选项
-├── coordinator.py     # 轮询、快照合并、订单缓存
+├── coordinator.py     # 轮询、快照合并、订单缓存、历年汇总与持久化
 ├── entity.py          # 可写实体基类（设备信息、写后乐观状态）
-├── sensor.py          # 17 个传感器
+├── sensor.py          # 21 个传感器（含物联网卡与累计统计）
 ├── binary_sensor.py   # 正在充电
 ├── switch.py          # 4 个可写开关
 ├── time.py            # 预约开始/结束时间

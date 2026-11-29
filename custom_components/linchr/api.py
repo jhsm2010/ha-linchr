@@ -37,14 +37,30 @@ class LinchrApiError(LinchrError):
 class LinchrApi:
     """领充 APP 服务端（web.linchr.com.cn）客户端。"""
 
-    def __init__(self, session: aiohttp.ClientSession, phone: str, password_md5: str) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        phone: str,
+        password_md5: str,
+        token: str | None = None,
+        user_uuid: str | None = None,
+    ) -> None:
         self._session = session
         self.phone = phone
         self._password_md5 = password_md5
-        self._token: str | None = None
+        self._token: str | None = token
         self._login_lock = asyncio.Lock()
-        self.user_uuid: str | None = None
+        self.user_uuid: str | None = user_uuid
         self.nickname: str | None = None
+
+    @property
+    def token(self) -> str | None:
+        """当前令牌；由集成写回配置条目做缓存。"""
+        return self._token
+
+    def invalidate_token(self) -> None:
+        """丢弃本地令牌，强制下次请求重新登录。"""
+        self._token = None
 
     @property
     def account_label(self) -> str:
@@ -207,6 +223,41 @@ class LinchrApi:
             "uuid": self.user_uuid,
         }
         payload = await self._request("POST", "/Order/GetHistoryOrder", json_body=body)
+        data = payload.get("data")
+        return data if isinstance(data, dict) else {}
+
+    async def async_get_order_page(
+        self,
+        device_id: str,
+        start: datetime,
+        end: datetime,
+        page_index: int = 1,
+        page_count: int = 100,
+    ) -> dict[str, Any]:
+        """按时间区间取一页订单，用于历史全量拉取。"""
+        if self.user_uuid is None:
+            await self.async_login()
+        body = {
+            "pageIndex": int(page_index),
+            "pageCount": int(page_count),
+            "starttime": start.strftime("%Y-%m-%d %H:%M:%S"),
+            "endtime": end.strftime("%Y-%m-%d %H:%M:%S"),
+            "deviceid": device_id,
+            "uuid": self.user_uuid,
+        }
+        payload = await self._request("POST", "/Order/GetHistoryOrder", json_body=body)
+        data = payload.get("data")
+        return data if isinstance(data, dict) else {}
+
+    async def async_get_traffic_card(self, device_code: str) -> dict[str, Any]:
+        """物联网卡到期信息：querycardendtime?devicecode=<SN>&phone=<账号手机号>。"""
+        if not device_code:
+            return {}
+        payload = await self._request(
+            "GET",
+            "/trafficcard/querycardendtime",
+            params={"devicecode": device_code, "phone": self.phone},
+        )
         data = payload.get("data")
         return data if isinstance(data, dict) else {}
 

@@ -147,5 +147,58 @@ class StatusTests(unittest.TestCase):
             self.assertIn(value, util.STATUS_OPTIONS)
 
 
+class TrafficCardTests(unittest.TestCase):
+    SAMPLE = "您好！您的卡已续费成功，有效期至 到期时间:09/30/2027 23:59:59，请知悉。"
+
+    def test_parse_expiry(self):
+        dt = util.parse_card_expiry(self.SAMPLE)
+        self.assertIsNotNone(dt)
+        self.assertEqual((dt.year, dt.month, dt.day), (2027, 9, 30))
+        self.assertEqual((dt.hour, dt.minute), (23, 59))
+
+    def test_parse_expiry_chinese_colon(self):
+        self.assertIsNotNone(util.parse_card_expiry("到期时间：10/01/2028 00:00:00"))
+
+    def test_parse_expiry_missing(self):
+        self.assertIsNone(util.parse_card_expiry(None))
+        self.assertIsNone(util.parse_card_expiry("无到期信息"))
+
+    def test_days_until(self):
+        base = util.parse_card_expiry(self.SAMPLE)
+        self.assertEqual(util.days_until(base, base), 0)
+        self.assertEqual(util.days_until(base, base.replace(month=8)), 31)
+        self.assertLess(util.days_until(base.replace(year=2026, month=11, day=1), base), 0)
+
+
+class SummmarizeTests(unittest.TestCase):
+    def test_by_year_and_total(self):
+        rows = [
+            {"starttime": "2024-10-05 08:00:00", "power": 10.0},
+            {"starttime": "2024-12-31 23:59:59", "power": 5.5},
+            {"starttime": "2025-01-01 00:00:01", "power": 20.25},
+            {"starttime": "2026-03-01 12:00:00", "power": 30.0},
+        ]
+        summary = util.summarize_orders(rows)
+        self.assertAlmostEqual(summary["total_energy"], 65.75, places=3)
+        self.assertEqual(summary["sessions"], 4)
+        self.assertEqual(
+            summary["by_year"],
+            {
+                "2024": {"energy": 15.5, "sessions": 2},
+                "2025": {"energy": 20.25, "sessions": 1},
+                "2026": {"energy": 30.0, "sessions": 1},
+            },
+        )
+        self.assertEqual(summary["first"], "2024-10-05 08:00:00")
+        self.assertEqual(summary["last"], "2026-03-01 12:00:00")
+
+    def test_empty(self):
+        summary = util.summarize_orders([])
+        self.assertEqual(summary["sessions"], 0)
+        self.assertEqual(summary["total_energy"], 0.0)
+        self.assertIsNone(summary["first"])
+        self.assertEqual(summary["by_year"], {})
+
+
 if __name__ == "__main__":
     unittest.main()

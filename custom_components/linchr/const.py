@@ -13,6 +13,9 @@ CONF_PASSWORD = "password"
 CONF_PASSWORD_MD5 = "password_md5"
 CONF_PASSWORD_IS_MD5 = "password_is_md5"
 CONF_SCAN_INTERVAL = "scan_interval"
+# 登录令牌缓存，减少每次启动都登录；仅作加速，失效会自动重登
+CONF_TOKEN = "token"
+CONF_USER_UUID = "user_uuid"
 
 DEFAULT_SCAN_INTERVAL = 60
 MIN_SCAN_INTERVAL = 15
@@ -36,3 +39,12 @@ RESERVE_CHARGE_TYPE = 1
 
 # 写操作后的本地乐观显示窗口（秒），等待设备回读
 WRITE_GRACE_SECONDS = 20
+
+# 历史充电数据（全部年份）本地缓存
+STORAGE_VERSION = 1
+STORAGE_KEY_TEMPLATE = "linchr.{entry_id}.lifetime"
+LIFETIME_REFRESH_SECONDS = 24 * 3600
+LIFETIME_MAX_PAGES_PER_YEAR = 20
+
+# 令牌失效时先自动重登，连续失败达到该次数才要求用户重新认证
+AUTH_RETRY_LIMIT = 3

@@ -186,3 +186,63 @@ def gun_status_key(realtime: dict[str, Any] | None) -> str | None:
         if fallback:
             return fallback
     return mapped
+
+
+_CARD_EXPIRY_RE = re.compile(
+    r"到期时间[:：]\s*(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})"
+)
+
+
+def parse_card_expiry(text: str | None) -> datetime | None:
+    """从流量卡提示文案里取 "到期时间:09/30/2027 23:59:59"。"""
+    if not text:
+        return None
+    match = _CARD_EXPIRY_RE.search(str(text))
+    if not match:
+        return None
+    month, day, year, hour, minute, second = (int(x) for x in match.groups())
+    try:
+        return datetime(year, month, day, hour, minute, second)
+    except ValueError:
+        return None
+
+
+def days_until(target: datetime | None, now: datetime | None = None) -> int | None:
+    """距目标时间还有多少天（已过期为负数）。"""
+    if target is None:
+        return None
+    reference = now or datetime.now()
+    return int((target - reference).days)
+
+
+def summarize_orders(rows: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """汇总全部订单：总电量、总单数、按年分布、首末时间。"""
+    total = 0.0
+    sessions = 0
+    by_year: dict[str, dict[str, float | int]] = {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            power = float(row.get("power") or 0)
+        except (TypeError, ValueError):
+            power = 0.0
+        total += power
+        sessions += 1
+        year = str(row.get("starttime") or "")[:4]
+        if year.isdigit():
+            bucket = by_year.setdefault(year, {"energy": 0.0, "sessions": 0})
+            bucket["energy"] = round(bucket["energy"] + power, 3)
+            bucket["sessions"] = int(bucket["sessions"]) + 1
+    stamps = [
+        r.get("starttime")
+        for r in (rows or [])
+        if isinstance(r, dict) and r.get("starttime")
+    ]
+    return {
+        "total_energy": round(total, 3),
+        "sessions": sessions,
+        "by_year": by_year,
+        "first": min(stamps) if stamps else None,
+        "last": max(stamps) if stamps else None,
+    }

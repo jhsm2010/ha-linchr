@@ -17,6 +17,8 @@ from .const import (
     CONF_PASSWORD_MD5,
     CONF_PHONE,
     CONF_SCAN_INTERVAL,
+    CONF_TOKEN,
+    CONF_USER_UUID,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MAX_SCAN_INTERVAL,
@@ -87,7 +89,11 @@ class LinchrConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=f"领充 {mask_phone(phone)}",
-                    data={CONF_PHONE: phone, CONF_PASSWORD_MD5: password_md5},
+                    data={
+                        CONF_PHONE: phone,
+                        CONF_PASSWORD_MD5: password_md5,
+                        CONF_USER_UUID: user_uuid,
+                    },
                     options={CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL},
                 )
         return self.async_show_form(
@@ -116,9 +122,14 @@ class LinchrConfigFlow(ConfigFlow, domain=DOMAIN):
             if error:
                 errors["base"] = error
             else:
-                return self.async_update_reload_and_abort(
-                    entry, data={CONF_PHONE: phone, CONF_PASSWORD_MD5: password_md5}
-                )
+                new_data = {
+                    key: value
+                    for key, value in entry.data.items()
+                    if key != CONF_TOKEN
+                }
+                new_data[CONF_PHONE] = phone
+                new_data[CONF_PASSWORD_MD5] = password_md5
+                return self.async_update_reload_and_abort(entry, data=new_data)
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=_build_schema(phone=entry.data.get(CONF_PHONE)),
