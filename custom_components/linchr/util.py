@@ -230,6 +230,50 @@ def history_start_year(band_year: int | None, years: int, now_year: int) -> int:
     return min(start, now_year)
 
 
+def order_statistic_points(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """订单 → 长期统计数据点（每单一点，按时间升序，sum 为累计电量）。
+
+    返回 ``{"start": datetime, "state": 本单电量, "sum": 累计电量}``。
+    """
+    points: list[tuple[datetime, float]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        raw = row.get("starttime")
+        if not isinstance(raw, str) or len(raw) < 19:
+            continue
+        try:
+            start = datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S").astimezone()
+        except ValueError:
+            continue
+        try:
+            energy = float(row.get("power") or 0)
+        except (TypeError, ValueError):
+            energy = 0.0
+        if energy <= 0:
+            continue
+        points.append((start, energy))
+
+    points.sort(key=lambda item: item[0])
+    data: list[dict[str, Any]] = []
+    total = 0.0
+    seen: set[datetime] = set()
+    for start, energy in points:
+        if start in seen:  # 同一秒多单合并为一点
+            continue
+        seen.add(start)
+        value = round(energy, 3)
+        total = round(total + value, 3)
+        data.append({"start": start, "state": value, "sum": total})
+    return data
+
+
+def statistic_object_id(device_id: str) -> str:
+    """外部统计 id 的 object_id 部分，只保留小写字母数字下划线。"""
+    cleaned = re.sub(r"[^a-z0-9_]", "_", str(device_id).lower()).strip("_")
+    return f"{cleaned[:64]}_energy"
+
+
 def summarize_orders(rows: list[dict[str, Any]] | None) -> dict[str, Any]:
     """汇总全部订单：总电量、总单数、按年分布、首末时间。"""
     total = 0.0

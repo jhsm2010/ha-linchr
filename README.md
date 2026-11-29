@@ -2,7 +2,7 @@
 
 基于 `web.linchr.com.cn/v1/appserver/api` 的自定义集成（custom_components）。这套接口与领充 APP 使用的是同一套云端 API，登录后以 `token` 请求头访问，属于**云端轮询（cloud_polling）** 类型。
 
-当前版本（1.2.1）支持**读取状态 + 写开关与预约时段 + 物联网卡到期提醒 + 历年累计统计**；启动/停止充电的接口在抓包中未出现，因此没有实现。
+当前版本（1.2.2）支持**读取状态 + 写开关与预约时段 + 物联网卡到期提醒 + 历年累计统计 + 充电明细折线统计**；启动/停止充电的接口在抓包中未出现，因此没有实现。
 
 ## 安装
 
@@ -145,6 +145,53 @@ automation:
 
 实测同一账号（入网 2024-09，截至 2026-11-29）累计为 **283 单 / 5074.107 kWh**，分年 2024 822.608、2025 2200.06、2026 2051.439 kWh，可作为口径参照。
 
+## 充电明细折线图
+
+现有实体保持不变：集成额外把**每一笔订单**写进 Home Assistant 长期统计表，统计 id 为
+
+```
+linchr:<device_id 清洗后的下划线形式>_energy
+```
+
+例：`linchr:2535c329_6118_4ba1_96fc_58abbadf8d4f_energy`。每个数据点对应一笔订单，`state` 是该单电量，`sum` 是累计电量。
+
+写入时机：首次配置、每 24 小时重算、以及修改「历史统计年限」后。每次重算先清空该统计的旧点再全量写入，所以曲线口径始终等于当前年限窗口。未启用 `recorder` 时自动跳过（只打 debug 日志），不影响任何实体。
+
+用 HA 内建统计图卡片画折线（不需要装任何前端卡片）：
+
+```yaml
+type: statistics-graph
+title: 充电明细（每单电量）
+chart_type: line
+period: day
+days_to_show: 30
+stat_types:
+  - change
+entities:
+  - linchr:2535c329_6118_4ba1_96fc_58abbadf8d4f_energy
+```
+
+- `stat_types: [change]` 画每单/每天的增量，`[sum]` 画累计曲线。
+- `period: month` + `days_to_show: 365` 可看全年月度走势。
+- 统计 id 可在「设置 → 设备与服务 → 统计」或开发者工具里确认；每台桩一条，按设备 ID 区分。
+- 同一天多单会各自成为一个点，X 轴按订单开始时间分布，更接近“明细”而不是日聚合。
+
+想要更细的样式（面积渐变、悬浮明细），把同一个统计 id 交给 `apexcharts-card`：
+
+```yaml
+type: custom:apexcharts-card
+graph_span: 90d
+header:
+  show: true
+  title: 充电明细
+series:
+  - entity: linchr:2535c329_6118_4ba1_96fc_58abbadf8d4f_energy
+    type: line
+    statistics:
+      type: change
+      period: day
+```
+
 ## 写入的回读延迟
 
 抓包里可以看到：写入 `SetParameters` 后立刻读 `GetXxxSwitch`，返回的仍是**旧值**（例如设 `106013=0` 后读回 `"1"`，设 `106012=1` 后读回 `"0"`）。说明云端受理与设备回读之间有延迟。
@@ -160,6 +207,10 @@ automation:
 - 周期统计电量（`GetPowerInfo`）的统计周期由服务端决定，文档未明确，按测量值呈现，不参与能源面板累加。
 - 物联网卡到期时间是从 `info` 中文文案里正则提取的（`到期时间:MM/DD/YYYY HH:MM:SS`），云端改了文案格式就会解析不到，此时两个卡片实体为空，剩余天数为 `None`；接口本身未返回结构化到期字段。
 - 累计统计依赖订单接口分页，单年订单超过 2000 条（20 页 × 100）会被截断；正常家用桩远达不到。
+
+## 从 1.2.1 升级
+
+实体、unique_id 全部不变。重启后 24 小时内（或首次启动即刻）集成会把已拉取的订单明细写入长期统计，随后即可用上面的 `statistics-graph` 卡片画折线。历史统计只在有订单明细写入时不重复干扰其它统计。
 
 ## 从 1.2.0 升级
 
@@ -202,7 +253,8 @@ custom_components/linchr/
 ├── binary_sensor.py   # 正在充电
 ├── switch.py          # 4 个可写开关
 ├── time.py            # 预约开始/结束时间
-├── util.py            # 纯函数（MD5、状态映射、时长/时间解析、订单汇总）
+├── util.py            # 纯函数（MD5、状态映射、时长/时间解析、订单汇总、统计点）
+├── statistics.py      # 订单明细 → HA 长期统计（折线图数据源）
 ├── const.py
 ├── manifest.json
 ├── strings.json

@@ -221,5 +221,28 @@ class HistoryWindowTests(unittest.TestCase):
         self.assertEqual(util.history_start_year(2030, 0, 2026), 2026)
 
 
+class OrderStatisticTests(unittest.TestCase):
+    def test_points_sorted_with_cumulative_sum(self):
+        rows = [
+            {"starttime": "2026-01-02 10:00:00", "power": 5.0},
+            {"starttime": "2026-01-01 10:00:00", "power": 3.0},
+            {"starttime": "2026-01-03 10:00:00", "power": 0},
+        ]
+        points = util.order_statistic_points(rows)
+        self.assertEqual([p["state"] for p in points], [3.0, 5.0])
+        self.assertEqual([p["sum"] for p in points], [3.0, 8.0])
+        self.assertEqual(points[0]["start"].hour, 10)
+
+    def test_invalid_rows_ignored(self):
+        rows = [None, {"starttime": "bad", "power": 3}, {"starttime": "2026-01-01 08:00:00"}]
+        self.assertEqual(util.order_statistic_points(rows), [])
+
+    def test_statistic_object_id(self):
+        object_id = util.statistic_object_id("2535C329-6118-4BA1-96FC-58ABBADF8D4F")
+        self.assertEqual(
+            object_id, "2535c329_6118_4ba1_96fc_58abbadf8d4f_energy"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

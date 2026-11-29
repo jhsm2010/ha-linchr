@@ -29,6 +29,7 @@ from .const import (
     STORAGE_KEY_TEMPLATE,
     STORAGE_VERSION,
 )
+from .statistics import async_import_orders
 from .util import (
     days_until,
     gun_status_key,
@@ -411,6 +412,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
                 return
 
         summaries: dict[str, dict[str, Any]] = {}
+        rows_by_device: dict[str, list[dict[str, Any]]] = {}
         for device_id, info in devices.items():
             try:
                 rows = await self._async_fetch_all_orders(device_id, info)
@@ -422,6 +424,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             summary = summarize_orders(rows)
             summary["updated"] = datetime.now().isoformat(timespec="seconds")
             summaries[device_id] = summary
+            rows_by_device[device_id] = rows
             _LOGGER.info(
                 "领充历史汇总 %s：%s 单 / %s kWh",
                 device_id,
@@ -440,6 +443,15 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self._apply_lifetime()
         if self.data:
             self.async_set_updated_data(self.data)
+
+        # 明细写入长期统计，供折线图卡片使用（实体本身不变）
+        for device_id, rows in rows_by_device.items():
+            info = devices.get(device_id) or {}
+            name = str(info.get("deviceName") or info.get("deviceSN") or device_id)
+            try:
+                await async_import_orders(self.hass, device_id, name, rows)
+            except Exception as err:  # noqa: BLE001 - 统计写入失败不影响实体
+                _LOGGER.warning("写入 %s 充电明细统计失败：%s", device_id, err)
 
     async def _async_fetch_all_orders(
         self, device_id: str, info: dict[str, Any]
