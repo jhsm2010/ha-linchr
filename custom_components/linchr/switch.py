@@ -1,0 +1,137 @@
+"""可写开关：预约充电、无感充电、设备锁定、本地充电。"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .api import LinchrError
+from .const import (
+    PARAM_DEVICE_LOCK,
+    PARAM_LOCAL_CHARGING,
+    PARAM_NOFEEL,
+    PARAM_RESERVE,
+    WRITE_GRACE_SECONDS,
+)
+from .coordinator import LinchrCoordinator
+from .entity import LinchrEntity
+
+_LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 1
+
+
+@dataclass(frozen=True, kw_only=True)
+class LinchrSwitchDescription(SwitchEntityDescription):
+    """对应 SetParameters 的参数 ID 与快照里的开关键。"""
+
+    param_id: int
+    state_key: str
+
+
+SWITCHES: tuple[LinchrSwitchDescription, ...] = (
+    LinchrSwitchDescription(
+        key="reserve_enabled",
+        translation_key="reserve_enabled",
+        param_id=PARAM_RESERVE,
+        state_key="reserve",
+        icon="mdi:calendar-clock",
+    ),
+    LinchrSwitchDescription(
+        key="nofeel_enabled",
+        translation_key="nofeel_enabled",
+        param_id=PARAM_NOFEEL,
+        state_key="nofeel",
+        icon="mdi:contactless-payment",
+    ),
+    LinchrSwitchDescription(
+        key="lock_enabled",
+        translation_key="lock_enabled",
+        param_id=PARAM_DEVICE_LOCK,
+        state_key="lock",
+        icon="mdi:lock",
+    ),
+    LinchrSwitchDescription(
+        key="local_charging_enabled",
+        translation_key="local_charging_enabled",
+        param_id=PARAM_LOCAL_CHARGING,
+        state_key="local",
+        icon="mdi:power-plug",
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """为每台充电桩生成开关。"""
+    coordinator: LinchrCoordinator = entry.runtime_data
+    async_add_entities(
+        LinchrSwitch(coordinator, device_id, description)
+        for device_id in coordinator.data
+        for description in SWITCHES
+    )
+
+
+class LinchrSwitch(LinchrEntity, SwitchEntity):
+    """通过 SetParameters 下发 0/1 的开关。"""
+
+    entity_description: LinchrSwitchDescription
+
+    def __init__(
+        self,
+        coordinator: LinchrCoordinator,
+        device_id: str,
+        description: LinchrSwitchDescription,
+    ) -> None:
+        super().__init__(coordinator, device_id)
+        self.entity_description = description
+        # 与旧版二进制传感器区分，避免 unique_id 冲突
+        self._attr_unique_id = f"{device_id}-control-{description.key}"
+
+    @property
+    def is_on(self) -> bool | None:
+        if self.pending_active:
+            return bool(self._pending_value)
+        gun = self.gun
+        if gun is None:
+            return None
+        return gun.switches.get(self.entity_description.state_key)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._async_write(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_write(False)
+
+    async def _async_write(self, enabled: bool) -> None:
+        try:
+            await self.coordinator.api.async_set_parameter(
+                self._device_id, self.entity_description.param_id, enabled
+            )
+        except LinchrError as err:
+            raise HomeAssistantError(f"设置失败：{err}") from err
+        self.set_pending(enabled)
+        self.async_write_ha_state()
+        # 设备参数回读存在延迟（抓包中写入后立即读取仍是旧值），稍后再拉真值
+        self.hass.async_create_background_task(
+            self._async_delayed_refresh(), name="linchr-delayed-refresh"
+        )
+
+    async def _async_delayed_refresh(self) -> None:
+        try:
+            await asyncio.sleep(WRITE_GRACE_SECONDS)
+            await self.coordinator.async_request_refresh()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 后台刷新失败不影响实体
+            _LOGGER.debug("写后延迟刷新失败", exc_info=True)

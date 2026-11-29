@@ -1,0 +1,188 @@
+"""纯函数工具：不依赖 Home Assistant，可独立单测。"""
+from __future__ import annotations
+
+import hashlib
+import re
+from datetime import datetime, time as dt_time
+from typing import Any
+
+# chargeStatus 语义（云平台返回的充电状态码）
+CHARGE_STATUS_MAP: dict[int, str] = {
+    0: "idle",
+    1: "charging",
+    2: "charging",
+    3: "finished",
+    4: "fault",
+    5: "fault",
+}
+
+# gunStatus 仅在 chargeStatus 缺失时兜底；4 对应"插枪待机"，需按实车校准
+GUN_STATUS_MAP: dict[int, str] = {
+    0: "idle",
+    1: "idle",
+    2: "plugged",
+    3: "charging",
+    4: "plugged",
+}
+
+STATUS_OPTIONS = ["idle", "plugged", "charging", "finished", "fault"]
+
+_DURATION_RE = re.compile(r"^(?:(\d+)\s*小时)?(?:(\d+)\s*分钟)?(?:(\d+)\s*秒)?$")
+_ISO_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?([+-]\d{2}:?\d{2}|Z)?$"
+)
+
+
+def password_to_md5(password: str) -> str:
+    """领充 APP 登录口令为密码的 MD5 小写十六进制。"""
+    return hashlib.md5(password.strip().encode("utf-8")).hexdigest()
+
+
+def mask_phone(phone: str) -> str:
+    """手机号脱敏，用于实体名与日志。"""
+    digits = re.sub(r"\D", "", phone or "")
+    if len(digits) < 7:
+        return digits or "未知账号"
+    return f"{digits[:3]}****{digits[-4:]}"
+
+
+def parse_duration_minutes(value: Any) -> float | None:
+    """把 "12:46:51" / "0小时0分钟" / "1小时5分钟30秒" 解析为分钟。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if ":" in text:
+        parts = text.split(":")
+        try:
+            numbers = [int(p) for p in parts]
+        except ValueError:
+            return None
+        while len(numbers) < 3:
+            numbers.append(0)
+        hours, minutes, seconds = numbers[0], numbers[1], numbers[2]
+        return round((hours * 3600 + minutes * 60 + seconds) / 60, 1)
+    if text in ("0", "无"):
+        return 0.0
+    match = _DURATION_RE.match(text)
+    if not match or not any(match.groups()):
+        return None
+    hours = int(match.group(1) or 0)
+    minutes = int(match.group(2) or 0)
+    seconds = int(match.group(3) or 0)
+    return round((hours * 3600 + minutes * 60 + seconds) / 60, 1)
+
+
+def parse_iso_datetime(value: Any) -> datetime | None:
+    """解析 "2026-11-29T23:08:52.9587166+08:00" 这类 7 位小数秒时间。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    match = _ISO_RE.match(text)
+    if not match:
+        return None
+    base, fraction, zone = match.group(1), match.group(2) or "", match.group(3) or ""
+    fraction = (fraction + "000000")[:6]
+    zone = "+00:00" if zone == "Z" else zone.replace(":", "")
+    if zone and len(zone) == 5:
+        zone = f"{zone[:3]}:{zone[3:]}"
+    normalized = f"{base.replace(' ', 'T')}.{fraction}{zone}"
+    try:
+        return datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+
+
+def reserve_window(reserve: dict[str, Any] | None) -> str | None:
+    """把预约起止时分拼成 "22:10-00:00"。"""
+    if not reserve:
+        return None
+    keys = ("starthour", "startminute", "endhour", "endminute")
+    values = [reserve.get(key) for key in keys]
+    if any(v is None for v in values):
+        return None
+    try:
+        start_h, start_m, end_h, end_m = (int(v) for v in values)
+    except (TypeError, ValueError):
+        return None
+    return f"{start_h:02d}:{start_m:02d}-{end_h:02d}:{end_m:02d}"
+
+
+def switch_is_on(switch: dict[str, Any] | None) -> bool | None:
+    """开关接口 data.value 为 "0"/"1" 字符串。"""
+    if not switch:
+        return None
+    value = switch.get("value")
+    if value is None:
+        return None
+    return str(value).strip() == "1"
+
+
+def reserve_clock(reserve: dict[str, Any] | None, *, start: bool) -> dt_time | None:
+    """从 GetReserveTime 的 data 取开始或结束的 datetime.time。"""
+    if not reserve:
+        return None
+    hour_key, minute_key = ("starthour", "startminute") if start else ("endhour", "endminute")
+    hour, minute = reserve.get(hour_key), reserve.get(minute_key)
+    if hour is None or minute is None:
+        return None
+    try:
+        return dt_time(int(hour) % 24, int(minute) % 60)
+    except (TypeError, ValueError):
+        return None
+
+
+def order_stats(orders: dict[str, Any] | None) -> tuple[float, int, float | None]:
+    """返回（总电量 kWh，订单数，最近一单电量）。"""
+    if not orders:
+        return 0.0, 0, None
+    items = orders.get("orderList") or []
+    total_power = 0.0
+    counted = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            total_power += float(item.get("power") or 0)
+            counted += 1
+        except (TypeError, ValueError):
+            continue
+    last_power = None
+    for item in items:
+        if isinstance(item, dict) and item.get("power") is not None:
+            try:
+                last_power = float(item.get("power"))
+            except (TypeError, ValueError):
+                last_power = None
+            break
+    return round(total_power, 3), counted, last_power
+
+
+def gun_status_key(realtime: dict[str, Any] | None) -> str | None:
+    """综合功率、chargeStatus、gunStatus 得出对外状态键。"""
+    if not realtime:
+        return None
+    try:
+        power = float(realtime.get("power") or 0)
+    except (TypeError, ValueError):
+        power = 0.0
+    if power >= 0.1:
+        return "charging"
+    charge_status = realtime.get("chargeStatus")
+    mapped: str | None = None
+    if isinstance(charge_status, (int, float)):
+        mapped = CHARGE_STATUS_MAP.get(int(charge_status))
+    if mapped in ("charging", "finished", "fault"):
+        return mapped
+    gun_status = realtime.get("gunStatus")
+    if isinstance(gun_status, (int, float)):
+        # gunStatus=4 时观察到 lastConnectTime 与插枪事件同步更新，判定为"已插枪待机"
+        if int(gun_status) == 4:
+            return "plugged"
+        fallback = GUN_STATUS_MAP.get(int(gun_status))
+        if fallback:
+            return fallback
+    return mapped

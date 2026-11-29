@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Linchr account",
+        "description": "Sign in with the phone number and password used by the Linchr app. Credentials are stored only in the local config entry.",
+        "data": {
+          "phone": "Phone number",
+          "password": "Password",
+          "password_is_md5": "Password is already an MD5 hash"
+        },
+        "data_description": {
+          "password": "Plain password; the integration computes the 32-char MD5 the API expects.",
+          "password_is_md5": "Enable if you already captured the 32-char MD5 value of LoginInByPassword."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate with Linchr",
+        "description": "The Linchr token expired or the password changed. Enter the credentials again.",
+        "data": {
+          "phone": "Phone number",
+          "password": "Password",
+          "password_is_md5": "Password is already an MD5 hash"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid phone number or password",
+      "cannot_connect": "Cannot reach the Linchr server",
+      "no_devices": "No charging pile found on this account",
+      "unknown": "Unexpected error, check the logs"
+    },
+    "abort": {
+      "already_configured": "This Linchr account is already configured",
+      "reauth_failed": "Re-authentication failed, remove and re-add the integration"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Linchr options",
+        "data": {
+          "scan_interval": "Scan interval (seconds)"
+        },
+        "data_description": {
+          "scan_interval": "Polling interval for realtime data, 15-600 seconds, default 60."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Charging status",
+        "state": {
+          "idle": "Idle",
+          "plugged": "Plugged, not charging",
+          "charging": "Charging",
+          "finished": "Finished",
+          "fault": "Fault"
+        }
+      },
+      "power": {
+        "name": "Realtime power"
+      },
+      "voltage": {
+        "name": "Voltage"
+      },
+      "current": {
+        "name": "Current"
+      },
+      "soc": {
+        "name": "Battery level"
+      },
+      "session_energy": {
+        "name": "Session energy"
+      },
+      "session_duration": {
+        "name": "Session duration"
+      },
+      "remaining_time": {
+        "name": "Remaining time"
+      },
+      "price": {
+        "name": "Current price"
+      },
+      "reserve_window": {
+        "name": "Reserved window"
+      },
+      "last_connect": {
+        "name": "Last plugged in"
+      },
+      "period_energy": {
+        "name": "Period energy"
+      },
+      "period_count": {
+        "name": "Period sessions"
+      },
+      "period_average": {
+        "name": "Period average energy"
+      },
+      "week_energy": {
+        "name": "Energy (last 7 days)"
+      },
+      "week_sessions": {
+        "name": "Sessions (last 7 days)"
+      },
+      "last_session_energy": {
+        "name": "Last session energy"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "Charging"
+      }
+    },
+    "switch": {
+      "reserve_enabled": {
+        "name": "Scheduled charging"
+      },
+      "nofeel_enabled": {
+        "name": "Plug and charge"
+      },
+      "lock_enabled": {
+        "name": "Device lock"
+      },
+      "local_charging_enabled": {
+        "name": "Local charging"
+      }
+    },
+    "time": {
+      "reserve_start": {
+        "name": "Schedule start"
+      },
+      "reserve_end": {
+        "name": "Schedule end"
+      }
+    }
+  }
+}

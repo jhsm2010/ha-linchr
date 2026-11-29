@@ -1,0 +1,140 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "连接领充账号",
+        "description": "使用领充 APP 的手机号与密码登录。凭据只保存在本地配置条目中，不会上传到别处。",
+        "data": {
+          "phone": "手机号",
+          "password": "密码",
+          "password_is_md5": "密码已是 MD5"
+        },
+        "data_description": {
+          "password": "填 APP 登录密码明文，集成会按领充接口要求计算 32 位 MD5。",
+          "password_is_md5": "若你已从抓包得到 32 位 MD5（LoginInByPassword 的 password 参数），可直接开启此项。"
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新登录领充",
+        "description": "领充令牌已失效或密码已变更，请重新输入账号密码。",
+        "data": {
+          "phone": "手机号",
+          "password": "密码",
+          "password_is_md5": "密码已是 MD5"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "手机号或密码不正确",
+      "cannot_connect": "无法连接领充服务器，请检查网络后重试",
+      "no_devices": "该账号下没有充电桩",
+      "unknown": "发生未知错误，请查看日志"
+    },
+    "abort": {
+      "already_configured": "该领充账号已配置",
+      "reauth_failed": "重新登录失败，请删除后重新添加"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "领充选项",
+        "data": {
+          "scan_interval": "扫描间隔（秒）"
+        },
+        "data_description": {
+          "scan_interval": "实时数据轮询间隔，范围 15-600 秒，默认 60 秒。"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "充电状态",
+        "state": {
+          "idle": "空闲",
+          "plugged": "已插枪待机",
+          "charging": "充电中",
+          "finished": "充电完成",
+          "fault": "故障"
+        }
+      },
+      "power": {
+        "name": "实时功率"
+      },
+      "voltage": {
+        "name": "电压"
+      },
+      "current": {
+        "name": "电流"
+      },
+      "soc": {
+        "name": "电池电量"
+      },
+      "session_energy": {
+        "name": "本次充电电量"
+      },
+      "session_duration": {
+        "name": "本次充电时长"
+      },
+      "remaining_time": {
+        "name": "预计剩余时间"
+      },
+      "price": {
+        "name": "当前电价"
+      },
+      "reserve_window": {
+        "name": "预约时段"
+      },
+      "last_connect": {
+        "name": "最近插枪时间"
+      },
+      "period_energy": {
+        "name": "周期统计电量"
+      },
+      "period_count": {
+        "name": "周期统计次数"
+      },
+      "period_average": {
+        "name": "周期平均电量"
+      },
+      "week_energy": {
+        "name": "近 7 天充电电量"
+      },
+      "week_sessions": {
+        "name": "近 7 天充电次数"
+      },
+      "last_session_energy": {
+        "name": "最近一单电量"
+      }
+    },
+    "binary_sensor": {
+      "charging": {
+        "name": "正在充电"
+      }
+    },
+    "switch": {
+      "reserve_enabled": {
+        "name": "预约充电"
+      },
+      "nofeel_enabled": {
+        "name": "无感充电"
+      },
+      "lock_enabled": {
+        "name": "设备锁定"
+      },
+      "local_charging_enabled": {
+        "name": "本地充电"
+      }
+    },
+    "time": {
+      "reserve_start": {
+        "name": "预约开始时间"
+      },
+      "reserve_end": {
+        "name": "预约结束时间"
+      }
+    }
+  }
+}

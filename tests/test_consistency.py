@@ -1,0 +1,88 @@
+"""静态一致性测试：manifest、翻译文件与实体翻译键。
+
+运行：python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMPONENT = ROOT / "custom_components" / "linchr"
+
+spec = importlib.util.spec_from_file_location("linchr_util2", COMPONENT / "util.py")
+assert spec and spec.loader
+util = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(util)
+
+
+def _load(path: pathlib.Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class ManifestTests(unittest.TestCase):
+    def test_manifest(self):
+        manifest = _load(COMPONENT / "manifest.json")
+        self.assertEqual(manifest["domain"], "linchr")
+        self.assertTrue(manifest["config_flow"])
+        self.assertEqual(manifest["iot_class"], "cloud_polling")
+        self.assertRegex(manifest["version"], r"^\d+\.\d+\.\d+$")
+
+    def test_component_files_exist(self):
+        for name in (
+            "__init__.py",
+            "api.py",
+            "config_flow.py",
+            "coordinator.py",
+            "entity.py",
+            "sensor.py",
+            "binary_sensor.py",
+            "switch.py",
+            "time.py",
+            "util.py",
+            "strings.json",
+            "translations/en.json",
+            "translations/zh-Hans.json",
+        ):
+            self.assertTrue((COMPONENT / name).is_file(), name)
+
+
+class TranslationTests(unittest.TestCase):
+    def setUp(self):
+        self.strings = _load(COMPONENT / "strings.json")
+        self.zh = _load(COMPONENT / "translations" / "zh-Hans.json")
+        self.en = _load(COMPONENT / "translations" / "en.json")
+
+    def test_zh_hans_matches_strings(self):
+        self.assertEqual(self.zh, self.strings)
+
+    def test_entity_keys_match_code(self):
+        entity = self.strings["entity"]
+        for module, platform in (
+            ("sensor.py", "sensor"),
+            ("binary_sensor.py", "binary_sensor"),
+            ("switch.py", "switch"),
+            ("time.py", "time"),
+        ):
+            source = (COMPONENT / module).read_text(encoding="utf-8")
+            keys = set(re.findall(r'translation_key="(\w+)"', source))
+            translated = set(entity.get(platform, {}))
+            self.assertEqual(keys - translated, set(), f"{platform} 缺少翻译")
+            self.assertEqual(translated - keys, set(), f"{platform} 多出翻译")
+
+    def test_enum_options_translated(self):
+        states = set(self.strings["entity"]["sensor"]["status"]["state"])
+        self.assertEqual(states, set(util.STATUS_OPTIONS))
+        for lang in (self.zh, self.en):
+            self.assertEqual(set(lang["entity"]["sensor"]["status"]["state"]), states)
+
+    def test_error_and_abort_keys(self):
+        errors = set(self.strings["config"]["error"])
+        self.assertTrue({"invalid_auth", "cannot_connect", "no_devices"} <= errors)
+
+
+if __name__ == "__main__":
+    unittest.main()
