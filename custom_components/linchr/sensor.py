@@ -305,6 +305,7 @@ class LinchrSensor(CoordinatorEntity[LinchrCoordinator], SensorEntity):
         if key == "lifetime_energy":
             return {
                 "by_year": gun.lifetime_by_year,
+                "window_years": gun.lifetime.get("years"),
                 "first_session": gun.lifetime.get("first"),
                 "last_session": gun.lifetime.get("last"),
                 "updated": gun.lifetime.get("updated"),

@@ -6,6 +6,6 @@
   "iot_class": "cloud_polling",
   "requirements": [],
   "dependencies": [],
-  "version": "1.2.0",
+  "version": "1.2.1",
   "integration_type": "hub"
 }

@@ -14,11 +14,13 @@ from homeassistant.helpers.device_registry import DeviceEntry
 
 from .api import LinchrApi, LinchrApiError, LinchrAuthError
 from .const import (
+    CONF_HISTORY_YEARS,
     CONF_PASSWORD_MD5,
     CONF_PHONE,
     CONF_SCAN_INTERVAL,
     CONF_TOKEN,
     CONF_USER_UUID,
+    DEFAULT_HISTORY_YEARS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     WEB_URL,
@@ -98,10 +100,14 @@ async def async_remove_config_entry_device(
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: LinchrConfigEntry) -> None:
-    """仅扫描间隔变化时重载，避免令牌写回触发无谓重启。"""
+    """仅扫描间隔或历史年限变化时重载，避免令牌写回触发无谓重启。"""
     coordinator: LinchrCoordinator | None = getattr(entry, "runtime_data", None)
     if coordinator is None:
         return
     interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
-    if coordinator.update_interval != timedelta(seconds=interval):
+    years = int(entry.options.get(CONF_HISTORY_YEARS, DEFAULT_HISTORY_YEARS))
+    if (
+        coordinator.update_interval != timedelta(seconds=interval)
+        or coordinator.history_years != years
+    ):
         await hass.config_entries.async_reload(entry.entry_id)

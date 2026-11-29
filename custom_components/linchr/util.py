@@ -215,6 +215,21 @@ def days_until(target: datetime | None, now: datetime | None = None) -> int | No
     return int((target - reference).days)
 
 
+def history_start_year(band_year: int | None, years: int, now_year: int) -> int:
+    """累计统计的起始年份。
+
+    years > 0：近 N 个自然年（含今年），但不早于设备入网年；
+    years = 0：从入网年起全部年份（无入网时间时回退近 3 年）。
+    """
+    if years > 0:
+        start = now_year - years + 1
+        if band_year:
+            start = max(start, band_year)
+    else:
+        start = band_year if band_year else now_year - 2
+    return min(start, now_year)
+
+
 def summarize_orders(rows: list[dict[str, Any]] | None) -> dict[str, Any]:
     """汇总全部订单：总电量、总单数、按年分布、首末时间。"""
     total = 0.0

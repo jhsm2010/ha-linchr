@@ -7,11 +7,13 @@
         "data": {
           "phone": "Phone number",
           "password": "Password",
-          "password_is_md5": "Password is already an MD5 hash"
+          "password_is_md5": "Password is already an MD5 hash",
+          "history_years": "History window (years)"
         },
         "data_description": {
           "password": "Plain password; the integration computes the 32-char MD5 the API expects.",
-          "password_is_md5": "Enable if you already captured the 32-char MD5 value of LoginInByPassword."
+          "password_is_md5": "Enable if you already captured the 32-char MD5 value of LoginInByPassword.",
+          "history_years": "How many years of charging history to fetch on first setup for the lifetime totals, default 3. Use 0 for every year since the device was activated. Years without data are skipped automatically."
         }
       },
       "reauth_confirm": {
@@ -40,10 +42,12 @@
       "init": {
         "title": "Linchr options",
         "data": {
-          "scan_interval": "Scan interval (seconds)"
+          "scan_interval": "Scan interval (seconds)",
+          "history_years": "History window (years)"
         },
         "data_description": {
-          "scan_interval": "Polling interval for realtime data, 15-600 seconds, default 60."
+          "scan_interval": "Polling interval for realtime data, 15-600 seconds, default 60.",
+          "history_years": "Lifetime totals look-back window, default 3 years. Use 0 for every year since activation; changing it triggers a re-computation."
         }
       }
     }

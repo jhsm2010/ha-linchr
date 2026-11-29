@@ -200,5 +200,26 @@ class SummmarizeTests(unittest.TestCase):
         self.assertEqual(summary["by_year"], {})
 
 
+class HistoryWindowTests(unittest.TestCase):
+    def test_default_three_years(self):
+        self.assertEqual(util.history_start_year(2024, 3, 2026), 2024)
+
+    def test_lookback_clamped_by_band_year(self):
+        # 入网 2025 年，选近 5 年也只能从 2025 开始
+        self.assertEqual(util.history_start_year(2025, 5, 2026), 2025)
+
+    def test_one_year(self):
+        self.assertEqual(util.history_start_year(2024, 1, 2026), 2026)
+
+    def test_zero_means_everything(self):
+        self.assertEqual(util.history_start_year(2024, 0, 2026), 2024)
+
+    def test_zero_without_band_falls_back(self):
+        self.assertEqual(util.history_start_year(None, 0, 2026), 2024)
+
+    def test_never_beyond_this_year(self):
+        self.assertEqual(util.history_start_year(2030, 0, 2026), 2026)
+
+
 if __name__ == "__main__":
     unittest.main()

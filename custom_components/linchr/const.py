@@ -46,5 +46,13 @@ STORAGE_KEY_TEMPLATE = "linchr.{entry_id}.lifetime"
 LIFETIME_REFRESH_SECONDS = 24 * 3600
 LIFETIME_MAX_PAGES_PER_YEAR = 20
 
+# 历史统计回看年限（0 表示从设备入网年起全部年份）
+CONF_HISTORY_YEARS = "history_years"
+DEFAULT_HISTORY_YEARS = 3
+MAX_HISTORY_YEARS = 20
+
+# 物联网卡到期前的提醒阈值（天）
+CARD_WARNING_DAYS = 30
+
 # 令牌失效时先自动重登，连续失败达到该次数才要求用户重新认证
 AUTH_RETRY_LIMIT = 3

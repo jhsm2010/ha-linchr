@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -16,8 +17,11 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import LinchrApi, LinchrApiError, LinchrAuthError, LinchrError
 from .const import (
     AUTH_RETRY_LIMIT,
+    CARD_WARNING_DAYS,
+    CONF_HISTORY_YEARS,
     CONF_TOKEN,
     CONF_USER_UUID,
+    DEFAULT_HISTORY_YEARS,
     DOMAIN,
     LIFETIME_MAX_PAGES_PER_YEAR,
     LIFETIME_REFRESH_SECONDS,
@@ -28,6 +32,7 @@ from .const import (
 from .util import (
     days_until,
     gun_status_key,
+    history_start_year,
     order_stats,
     parse_card_expiry,
     parse_duration_minutes,
@@ -177,8 +182,16 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self._lifetime: dict[str, Any] = {}
         self._lifetime_task: asyncio.Task | None = None
         self._lifetime_loaded = False
+        self._card_notified: dict[str, str] = {}
+        self._history_years = int(
+            entry.options.get(CONF_HISTORY_YEARS, DEFAULT_HISTORY_YEARS)
+        )
 
     # ---- 对外辅助 ----
+    @property
+    def history_years(self) -> int:
+        return self._history_years
+
     def device_info_raw(self, device_id: str) -> dict[str, Any]:
         return self._device_info.get(device_id, {})
 
@@ -228,7 +241,49 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self._known_ids = set(self._device_info)
         self._initialized = True
         self._sync_token()
+        self._notify_card_expiry(data)
         return data
+
+    # ---- 通知 ----
+    def _notify_card_expiry(self, data: dict[str, LinchrGunData]) -> None:
+        """物联网卡剩余天数不足阈值时，每天在 HA 消息中心提示一次。"""
+        today = datetime.now().date().isoformat()
+        for device_id, gun in data.items():
+            days = gun.card_days_left
+            if days is None or days > CARD_WARNING_DAYS:
+                continue
+            if self._card_notified.get(device_id) == today:
+                continue
+            expiry = gun.card_expiry
+            persistent_notification.async_create(
+                self.hass,
+                (
+                    f"充电桩「{gun.name}」的物联网卡将于 "
+                    f"{expiry:%Y-%m-%d %H:%M} 到期，还剩 {days} 天。"
+                    f"\nICCID：{gun.info.get('iccid') or '—'}"
+                    "\n到期后设备将无法远程控制，请及时在领充 APP 续费。"
+                ),
+                title="充电桩物联网卡即将到期",
+                notification_id=f"linchr_{self.entry.entry_id}_{device_id}_card",
+            )
+            self._card_notified[device_id] = today
+            _LOGGER.info("物联网卡剩余 %s 天，已发送到期提醒", days)
+
+    def _notify_auth_failed(self, detail: str) -> None:
+        persistent_notification.async_create(
+            self.hass,
+            (
+                f"领充账号连续 {AUTH_RETRY_LIMIT} 次自动登录失败：{detail}\n"
+                "集成已暂停刷新。请检查网络，或在集成卡片上点「重新认证」更新密码。"
+            ),
+            title="领充账号登录失败",
+            notification_id=f"linchr_{self.entry.entry_id}_auth",
+        )
+
+    def _dismiss_auth_notice(self) -> None:
+        persistent_notification.async_dismiss(
+            self.hass, f"linchr_{self.entry.entry_id}_auth"
+        )
 
     async def _async_devices_with_retry(self) -> list[dict[str, Any]]:
         """鉴权失效时先自动重新登录再试；连续失败才走重新认证流程。"""
@@ -238,6 +293,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             self._auth_failures += 1
             if self._auth_failures >= AUTH_RETRY_LIMIT:
                 self._auth_failures = 0
+                self._notify_auth_failed(str(err))
                 raise ConfigEntryAuthFailed(f"连续 {AUTH_RETRY_LIMIT} 次登录失败：{err}") from err
 
             _LOGGER.warning(
@@ -252,6 +308,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             except LinchrApiError as retry_err:
                 raise UpdateFailed(f"自动重新登录失败：{retry_err}") from retry_err
             self._auth_failures = 0
+            self._dismiss_auth_notice()
             _LOGGER.info("领充自动重新登录成功")
             return devices
 
@@ -335,6 +392,8 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         )
 
     def _lifetime_needs_refresh(self) -> bool:
+        if int(self._lifetime.get("years") or 0) != self._history_years:
+            return True
         updated = parse_iso_datetime(self._lifetime.get("updated"))
         if updated is None:
             return True
@@ -374,6 +433,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             return
         self._lifetime = {
             "updated": datetime.now().isoformat(timespec="seconds"),
+            "years": self._history_years,
             "devices": summaries,
         }
         await self._store.async_save(self._lifetime)
@@ -386,7 +446,7 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
     ) -> list[dict[str, Any]]:
         now = datetime.now()
         band = parse_iso_datetime(info.get("bandTime"))
-        start_year = min(band.year if band else now.year - 2, now.year)
+        start_year = history_start_year(band.year if band else None, self._history_years, now.year)
         rows: list[dict[str, Any]] = []
         for year in range(start_year, now.year + 1):
             collected = 0
@@ -399,10 +459,15 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
                     page_count=100,
                 )
                 items = data.get("orderList") or []
+                total = int(data.get("total") or 0)
+                if not items:
+                    # 该年没有记录，直接跳过剩余分页
+                    if page == 1:
+                        _LOGGER.debug("领充 %s 在 %s 年无充电记录，跳过", device_id, year)
+                    break
                 rows.extend(items)
                 collected += len(items)
-                total = int(data.get("total") or 0)
-                if not items or collected >= total:
+                if collected >= total:
                     break
         return rows
 

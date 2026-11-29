@@ -7,11 +7,13 @@
         "data": {
           "phone": "手机号",
           "password": "密码",
-          "password_is_md5": "密码已是 MD5"
+          "password_is_md5": "密码已是 MD5",
+          "history_years": "历史统计年限"
         },
         "data_description": {
           "password": "填 APP 登录密码明文，集成会按领充接口要求计算 32 位 MD5。",
-          "password_is_md5": "若你已从抓包得到 32 位 MD5（LoginInByPassword 的 password 参数），可直接开启此项。"
+          "password_is_md5": "若你已从抓包得到 32 位 MD5（LoginInByPassword 的 password 参数），可直接开启此项。",
+          "history_years": "首次配置时拉取近几年的充电记录用于累计统计，默认 3 年；填 0 表示从设备入网年份起全部年份。没有数据的年份会自动跳过。"
         }
       },
       "reauth_confirm": {
@@ -40,10 +42,12 @@
       "init": {
         "title": "领充选项",
         "data": {
-          "scan_interval": "扫描间隔（秒）"
+          "scan_interval": "扫描间隔（秒）",
+          "history_years": "历史统计年限"
         },
         "data_description": {
-          "scan_interval": "实时数据轮询间隔，范围 15-600 秒，默认 60 秒。"
+          "scan_interval": "实时数据轮询间隔，范围 15-600 秒，默认 60 秒。",
+          "history_years": "累计统计回看年限，默认 3 年；填 0 表示从入网年份起全部年份。修改后会自动重新统计。"
         }
       }
     }

@@ -16,11 +16,14 @@ from .const import (
     CONF_PASSWORD_IS_MD5,
     CONF_PASSWORD_MD5,
     CONF_PHONE,
+    CONF_HISTORY_YEARS,
     CONF_SCAN_INTERVAL,
     CONF_TOKEN,
     CONF_USER_UUID,
+    DEFAULT_HISTORY_YEARS,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    MAX_HISTORY_YEARS,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
 )
@@ -29,7 +32,14 @@ from .util import mask_phone, password_to_md5
 _LOGGER = logging.getLogger(__name__)
 
 
-def _build_schema(phone: str | None = None, default_is_md5: bool = False) -> vol.Schema:
+def _years_key() -> vol.All:
+    return vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_HISTORY_YEARS))
+
+
+def _build_schema(
+    phone: str | None = None,
+    default_is_md5: bool = False,
+) -> vol.Schema:
     phone_key = vol.Required(CONF_PHONE, default=phone) if phone else vol.Required(CONF_PHONE)
     return vol.Schema(
         {
@@ -94,10 +104,23 @@ class LinchrConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_PASSWORD_MD5: password_md5,
                         CONF_USER_UUID: user_uuid,
                     },
-                    options={CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL},
+                    options={
+                        CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL,
+                        CONF_HISTORY_YEARS: int(
+                            user_input.get(CONF_HISTORY_YEARS, DEFAULT_HISTORY_YEARS)
+                        ),
+                    },
                 )
         return self.async_show_form(
-            step_id="user", data_schema=_build_schema(), errors=errors
+            step_id="user",
+            data_schema=_build_schema().extend(
+                {
+                    vol.Optional(
+                        CONF_HISTORY_YEARS, default=DEFAULT_HISTORY_YEARS
+                    ): _years_key()
+                }
+            ),
+            errors=errors,
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
@@ -150,14 +173,17 @@ class LinchrOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
-        current = int(self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        options = self.config_entry.options
+        current = int(options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        years = int(options.get(CONF_HISTORY_YEARS, DEFAULT_HISTORY_YEARS))
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_SCAN_INTERVAL, default=current): vol.All(
                         vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL)
-                    )
+                    ),
+                    vol.Required(CONF_HISTORY_YEARS, default=years): _years_key(),
                 }
             ),
         )
