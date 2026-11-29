@@ -305,3 +305,30 @@ def summarize_orders(rows: list[dict[str, Any]] | None) -> dict[str, Any]:
         "first": min(stamps) if stamps else None,
         "last": max(stamps) if stamps else None,
     }
+
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def slugify_entity_part(value: str) -> str:
+    """把序列号等字符串转成 entity_id 片段。"""
+    return _SLUG_RE.sub("_", (value or "").lower()).strip("_")
+
+
+def entity_prefix(serial: str | None, device_id: str) -> str:
+    """实体 ID 前缀：序列号优先，缺失时退回 device_id 前 12 位。"""
+    prefix = slugify_entity_part(serial or "")
+    return prefix or slugify_entity_part(device_id)[:12]
+
+
+def entity_key_from_unique_id(unique_id: str, device_id: str) -> str | None:
+    """从 unique_id 还原 description.key（兼容开关的 control- 前缀）。"""
+    remainder = (unique_id or "").removeprefix(f"{device_id}-")
+    if remainder == unique_id or not remainder:
+        return None
+    return remainder.removeprefix("control-")
+
+
+def entity_id_for(platform: str, prefix: str, key: str) -> str:
+    """拼接固定 entity_id：<平台>.<序列号>_<键>。"""
+    return f"{platform}.{prefix}_{key}"

@@ -70,7 +70,7 @@ class LinchrReserveTime(LinchrEntity, TimeEntity):
         device_id: str,
         description: LinchrTimeDescription,
     ) -> None:
-        super().__init__(coordinator, device_id)
+        super().__init__(coordinator, device_id, platform="time", key=description.key)
         self.entity_description = description
         self._attr_unique_id = f"{device_id}-{description.key}"
 

@@ -93,7 +93,7 @@ class LinchrSwitch(LinchrEntity, SwitchEntity):
         device_id: str,
         description: LinchrSwitchDescription,
     ) -> None:
-        super().__init__(coordinator, device_id)
+        super().__init__(coordinator, device_id, platform="switch", key=description.key)
         self.entity_description = description
         # 与旧版二进制传感器区分，避免 unique_id 冲突
         self._attr_unique_id = f"{device_id}-control-{description.key}"

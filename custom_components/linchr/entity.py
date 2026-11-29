@@ -9,6 +9,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, WEB_URL, WRITE_GRACE_SECONDS
 from .coordinator import LinchrCoordinator, LinchrGunData
+from .util import entity_id_for, entity_prefix as make_entity_prefix
 
 
 class LinchrEntity(CoordinatorEntity[LinchrCoordinator]):
@@ -16,11 +17,26 @@ class LinchrEntity(CoordinatorEntity[LinchrCoordinator]):
 
     _attr_has_entity_name = True
 
-    def __init__(self, coordinator: LinchrCoordinator, device_id: str) -> None:
+    def __init__(
+        self,
+        coordinator: LinchrCoordinator,
+        device_id: str,
+        *,
+        platform: str,
+        key: str,
+    ) -> None:
         super().__init__(coordinator)
         self._device_id = device_id
         self._pending_value: Any = None
         self._pending_until = 0.0
+        # entity_id 写死：以设备序列号为前缀，重命名设备或切换语言都不会变
+        self.entity_id = entity_id_for(platform, self.entity_prefix, key)
+
+    @property
+    def entity_prefix(self) -> str:
+        """实体 ID 前缀：序列号优先，缺失时退回 device_id。"""
+        info = self.coordinator.device_info_raw(self._device_id) or {}
+        return make_entity_prefix(info.get("deviceSN"), self._device_id)
 
     @property
     def gun(self) -> LinchrGunData | None:
@@ -42,12 +58,16 @@ class LinchrEntity(CoordinatorEntity[LinchrCoordinator]):
     @property
     def device_info(self) -> DeviceInfo:
         info = self.coordinator.device_info_raw(self._device_id)
+        serial = info.get("deviceSN")
+        name = info.get("deviceName") or serial
+        if serial and serial not in str(name):
+            name = f"{name} {serial}"
         return DeviceInfo(
             identifiers={(DOMAIN, self._device_id)},
             manufacturer="领充 Linchr",
             model=info.get("modelname") or info.get("deviceName"),
-            name=info.get("deviceName") or info.get("deviceSN"),
-            serial_number=info.get("deviceSN"),
+            name=name,
+            serial_number=serial,
             sw_version=info.get("version"),
             configuration_url=WEB_URL,
             via_device=(DOMAIN, self.coordinator.account_id),

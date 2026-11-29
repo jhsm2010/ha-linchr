@@ -84,5 +84,22 @@ class TranslationTests(unittest.TestCase):
         self.assertTrue({"invalid_auth", "cannot_connect", "no_devices"} <= errors)
 
 
+class EntityIdTests(unittest.TestCase):
+    def test_every_platform_passes_key(self):
+        for module in ("sensor.py", "binary_sensor.py", "switch.py", "time.py"):
+            source = (COMPONENT / module).read_text(encoding="utf-8")
+            self.assertRegex(
+                source,
+                r"super\(\)\.__init__\(\s*coordinator,\s*device_id,\s*platform=\"\w+\",\s*key=",
+                f"{module} 未传入 platform/key",
+            )
+
+    def test_migration_runs_after_platform_setup(self):
+        source = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
+        forward = source.index("async_forward_entry_setups")
+        migrate = source.index("_async_migrate_entity_ids(hass, entry)")
+        self.assertLess(forward, migrate)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,12 +21,10 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, WEB_URL
 from .coordinator import LinchrCoordinator, LinchrGunData
+from .entity import LinchrEntity
 from .util import STATUS_OPTIONS
 
 PARALLEL_UPDATES = 0
@@ -252,10 +250,9 @@ async def async_setup_entry(
     )
 
 
-class LinchrSensor(CoordinatorEntity[LinchrCoordinator], SensorEntity):
+class LinchrSensor(LinchrEntity, SensorEntity):
     """单个桩上的一个传感器。"""
 
-    _attr_has_entity_name = True
     entity_description: LinchrSensorDescription
 
     def __init__(
@@ -264,22 +261,13 @@ class LinchrSensor(CoordinatorEntity[LinchrCoordinator], SensorEntity):
         device_id: str,
         description: LinchrSensorDescription,
     ) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, device_id, platform="sensor", key=description.key)
         self.entity_description = description
-        self._device_id = device_id
         self._attr_unique_id = f"{device_id}-{description.key}"
 
     @property
-    def _gun(self) -> LinchrGunData | None:
-        return (self.coordinator.data or {}).get(self._device_id)
-
-    @property
-    def available(self) -> bool:
-        return super().available and self._gun is not None
-
-    @property
     def native_value(self) -> Any:
-        gun = self._gun
+        gun = self.gun
         if gun is None:
             return None
         try:
@@ -289,7 +277,7 @@ class LinchrSensor(CoordinatorEntity[LinchrCoordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        gun = self._gun
+        gun = self.gun
         if gun is None:
             return None
         key = self.entity_description.key
@@ -318,17 +306,3 @@ class LinchrSensor(CoordinatorEntity[LinchrCoordinator], SensorEntity):
                 "checked_at": gun.traffic.get("time"),
             }
         return None
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        info = self.coordinator.device_info_raw(self._device_id)
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._device_id)},
-            manufacturer="领充 Linchr",
-            model=info.get("modelname") or info.get("deviceName"),
-            name=info.get("deviceName") or info.get("deviceSN"),
-            serial_number=info.get("deviceSN"),
-            sw_version=info.get("version"),
-            configuration_url=WEB_URL,
-            via_device=(DOMAIN, self.coordinator.account_id),
-        )

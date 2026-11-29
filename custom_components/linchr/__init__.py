@@ -9,6 +9,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntry
 
@@ -26,7 +27,7 @@ from .const import (
     WEB_URL,
 )
 from .coordinator import LinchrCoordinator
-from .util import mask_phone
+from .util import entity_id_for, entity_key_from_unique_id, entity_prefix, mask_phone
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,6 +73,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LinchrConfigEntry) -> bo
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    _async_migrate_entity_ids(hass, entry)
 
     # 首次配置：本地无历史缓存时后台拉取全部年份充电记录
     await coordinator.async_ensure_lifetime()
@@ -97,6 +99,40 @@ async def async_remove_config_entry_device(
         return True
     identifiers = {ident[1] for ident in device.identifiers if ident[0] == DOMAIN}
     return not (identifiers & set(coordinator.data or {}))
+
+
+def _async_migrate_entity_ids(hass: HomeAssistant, entry: LinchrConfigEntry) -> None:
+    """把旧实体 ID 迁移为“序列号为前缀”的固定形式，幂等且失败不影响启动。"""
+    coordinator: LinchrCoordinator | None = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        return
+    registry = er.async_get(hass)
+    device_registry = dr.async_get(hass)
+    domains = {platform.value for platform in PLATFORMS}
+    for entity in list(registry.entities.values()):
+        if entity.config_entry_id != entry.entry_id or entity.domain not in domains:
+            continue
+        device = device_registry.async_get(entity.device_id) if entity.device_id else None
+        if device is None:
+            continue
+        device_ids = {ident for domain, ident in device.identifiers if domain == DOMAIN}
+        if len(device_ids) != 1:
+            continue
+        device_id = next(iter(device_ids))
+        info = coordinator.device_info_raw(device_id) or {}
+        prefix = entity_prefix(info.get("deviceSN"), device_id)
+        if not prefix:
+            continue
+        key = entity_key_from_unique_id(entity.unique_id or "", device_id)
+        if not key:
+            continue
+        desired = entity_id_for(entity.domain, prefix, key)
+        if desired == entity.entity_id or registry.async_get(desired) is not None:
+            continue
+        try:
+            registry.async_update_entity(entity.entity_id, new_entity_id=desired)
+        except ValueError as err:
+            _LOGGER.warning("实体 %s 迁移到 %s 失败：%s", entity.entity_id, desired, err)
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: LinchrConfigEntry) -> None:

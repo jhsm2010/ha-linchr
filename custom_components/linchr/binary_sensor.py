@@ -62,7 +62,7 @@ class LinchrBinarySensor(LinchrEntity, BinarySensorEntity):
         device_id: str,
         description: LinchrBinarySensorDescription,
     ) -> None:
-        super().__init__(coordinator, device_id)
+        super().__init__(coordinator, device_id, platform="binary_sensor", key=description.key)
         self.entity_description = description
         self._attr_unique_id = f"{device_id}-{description.key}"
 

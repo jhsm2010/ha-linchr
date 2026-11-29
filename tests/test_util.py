@@ -244,5 +244,48 @@ class OrderStatisticTests(unittest.TestCase):
         )
 
 
+DEVICE_ID = "2535c329-6118-4ba1-96fc-58abbadf8d4f"
+SERIAL = "9324080003303101050349A0"
+
+
+class EntityIdTests(unittest.TestCase):
+    def test_slugify(self):
+        self.assertEqual(util.slugify_entity_part("93 24/08-A0"), "93_24_08_a0")
+        self.assertEqual(util.slugify_entity_part(""), "")
+
+    def test_prefix_prefers_serial(self):
+        self.assertEqual(util.entity_prefix(SERIAL, DEVICE_ID), "9324080003303101050349a0")
+        self.assertEqual(util.entity_prefix("  " + SERIAL + " ", DEVICE_ID), "9324080003303101050349a0")
+
+    def test_prefix_falls_back_to_device_id(self):
+        self.assertEqual(util.entity_prefix(None, DEVICE_ID), "2535c329_611")
+        self.assertEqual(util.entity_prefix("", DEVICE_ID), "2535c329_611")
+
+    def test_entity_id_layout(self):
+        prefix = util.entity_prefix(SERIAL, DEVICE_ID)
+        self.assertEqual(
+            util.entity_id_for("sensor", prefix, "status"),
+            "sensor.9324080003303101050349a0_status",
+        )
+        self.assertEqual(
+            util.entity_id_for("binary_sensor", prefix, "charging"),
+            "binary_sensor.9324080003303101050349a0_charging",
+        )
+
+    def test_key_from_unique_id(self):
+        self.assertEqual(
+            util.entity_key_from_unique_id(f"{DEVICE_ID}-status", DEVICE_ID), "status"
+        )
+        self.assertEqual(
+            util.entity_key_from_unique_id(f"{DEVICE_ID}-control-reserve_enabled", DEVICE_ID),
+            "reserve_enabled",
+        )
+
+    def test_key_from_unique_id_rejects_foreign(self):
+        self.assertIsNone(util.entity_key_from_unique_id("other-device-status", DEVICE_ID))
+        self.assertIsNone(util.entity_key_from_unique_id(f"{DEVICE_ID}-", DEVICE_ID))
+        self.assertIsNone(util.entity_key_from_unique_id("", DEVICE_ID))
+
+
 if __name__ == "__main__":
     unittest.main()
