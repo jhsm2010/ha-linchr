@@ -31,7 +31,13 @@ from .util import entity_id_for, entity_key_from_unique_id, entity_prefix, mask_
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SWITCH, Platform.TIME]
+PLATFORMS = [
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.SWITCH,
+    Platform.TIME,
+    Platform.BUTTON,
+]
 
 type LinchrConfigEntry = ConfigEntry[LinchrCoordinator]
 

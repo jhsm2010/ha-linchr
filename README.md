@@ -2,7 +2,7 @@
 
 基于 `web.linchr.com.cn/v1/appserver/api` 的自定义集成（custom_components）。这套接口与领充 APP 使用的是同一套云端 API，登录后以 `token` 请求头访问，属于**云端轮询（cloud_polling）** 类型。
 
-当前版本（1.2.5）支持**读取状态 + 写开关与预约时段 + 物联网卡到期提醒 + 历年累计统计 + 充电明细折线统计**；实体 ID 固定为「序列号_键」，重命名设备也不会变。启动/停止充电的接口在抓包中未出现，因此没有实现。
+当前版本（1.3.0）支持**读取状态 + 写开关与预约时段 + 开始/停止充电 + 物联网卡到期提醒 + 历年累计统计 + 充电明细折线统计**；实体 ID 固定为「序列号_键」，重命名设备也不会变。
 
 ## 安装
 
@@ -90,6 +90,15 @@
 | --- | --- |
 | 预约开始时间 / 预约结束时间 | 写入 `POST /charge/SetReserveCharge`，改一端时另一端沿用当前值 |
 
+**按钮**
+
+| 实体 | 动作 |
+| --- | --- |
+| 开始充电 | `GET /charge/Charge?deviceid=&userid=&usernickname=`，成功返回 `data: true` |
+| 停止充电 | `GET /charge/StopCharge?deviceid=&userid=&usernickname=` |
+
+指令下发后不等云端那一分钟的滞后，会在 5 秒和 20 秒各回读一次实时数据；设备不接受时（如「当前设备状态不支持停止充电」「设备未连接」）会把云端原话作为报错弹在界面上。
+
 ### 实体 ID 规则
 
 实体 ID 是写死的，格式为 `<平台>.<序列号>_<键>`：序列号取设备 `deviceSN`，转小写并把非字母数字换成下划线；拿不到序列号时退回 `deviceid` 前 12 位。本机（SN `9324080003303101050349A0`）实际是：
@@ -118,6 +127,7 @@
 1. 开关：`GET /charge/SetParameters?deviceid=&pointType=1&ID=<参数ID>&value=0|1`，返回 `{"code":1,"data":true}`。
 2. 预约时段：`POST /charge/SetReserveCharge`，JSON 体
    `{"deviceid","userid"=<账号uuid>,"starthour":"22","startminute":"10","endhour":"00","endminute":"00","reserveType":255,"reserveUpdateType":0,"reserveChargeType":1}`，时分是**两位字符串**。
+3. 开始/停止充电：`GET /charge/Charge` 与 `GET /charge/StopCharge`，参数 `deviceid`、`userid=<账号uuid>`、`usernickname=<昵称>`，成功返回 `{"code":1,"data":true}`；`code` 为 0 时 `message` 就是设备拒绝的原因（如「设备未连接，请连接后启动充电!」）。
 
 令牌失效（HTTP 401/403 或响应 `code != 1` 且消息含「登录/过期/失效」）时会自动重新登录并重试一次，并发请求共用同一次登录；连续失败会触发 HA 的重新认证流程。
 
@@ -233,13 +243,17 @@ series:
 
 ## 已知限制
 
-- **没有启动/停止充电**：两次抓包都没有 `StartCharge` 之类的接口，所以不做猜测实现。若你能抓一次"APP 上点开始充电/停止充电"的请求，可按同一套架构补 `button` 平台。
+- **蓝牙直连未实现**：设备的 `startupmode` 是「4G,蓝牙」，APP 走蓝牙前会请求 `GET /CheckMD5/GetBluetoothMD5?sn=<SN>` 拿到 `cipherText`（形如 `<md5>-<时间戳>`）做鉴权，之后的 BLE 协议尚未抓取，所以断网时还不能用蓝牙本地控制。
 - `SOC 目标`、`静音模式`、`配置功率` 三个读接口对该桩返回 `data: null`（`GetVINSetValue` 直接 404），判定为设备不支持，未做实体。
 - `chargeStatus`、`gunStatus` 的状态码含义部分来自实测推断（`gunStatus=4` 与插枪时间同步更新，判为「已插枪待机」）。如与实车不符，改 `util.py` 里的 `CHARGE_STATUS_MAP` / `GUN_STATUS_MAP`，原始码保留在实体属性 `gun_status`、`charge_status` 中。
 - `soc` 对交流桩通常无 BMS 数据，未充电时恒为 0，故在未充电阶段置为不可用。
 - 周期统计电量（`GetPowerInfo`）的统计周期由服务端决定，文档未明确，按测量值呈现，不参与能源面板累加。
 - 物联网卡到期时间是从 `info` 中文文案里正则提取的（`到期时间:MM/DD/YYYY HH:MM:SS`），云端改了文案格式就会解析不到，此时两个卡片实体为空，剩余天数为 `None`；接口本身未返回结构化到期字段。
 - 累计统计依赖订单接口分页，单年订单超过 2000 条（20 页 × 100）会被截断；正常家用桩远达不到。
+
+## 从 1.2.5 升级
+
+新增「开始充电 / 停止充电」两个按钮，走领充 APP 同款接口，无需额外配置或令牌。按钮的 `entity_id` 遵循序列号前缀规则：`button.<SN>_start_charge`、`button.<SN>_stop_charge`。
 
 ## 从 1.2.4 升级
 

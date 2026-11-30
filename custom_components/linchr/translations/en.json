@@ -151,6 +151,14 @@
       "reserve_end": {
         "name": "Schedule end"
       }
+    },
+    "button": {
+      "start_charge": {
+        "name": "Start charging"
+      },
+      "stop_charge": {
+        "name": "Stop charging"
+      }
     }
   }
 }

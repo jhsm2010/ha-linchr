@@ -42,6 +42,7 @@ class ManifestTests(unittest.TestCase):
             "binary_sensor.py",
             "switch.py",
             "time.py",
+            "button.py",
             "util.py",
             "strings.json",
             "translations/en.json",
@@ -66,6 +67,7 @@ class TranslationTests(unittest.TestCase):
             ("binary_sensor.py", "binary_sensor"),
             ("switch.py", "switch"),
             ("time.py", "time"),
+            ("button.py", "button"),
         ):
             source = (COMPONENT / module).read_text(encoding="utf-8")
             keys = set(re.findall(r'translation_key="(\w+)"', source))
@@ -99,6 +101,35 @@ class EntityIdTests(unittest.TestCase):
         forward = source.index("async_forward_entry_setups")
         migrate = source.index("_async_migrate_entity_ids(hass, entry)")
         self.assertLess(forward, migrate)
+
+
+class ChargeButtonTests(unittest.TestCase):
+    def setUp(self):
+        self.api = (COMPONENT / "api.py").read_text(encoding="utf-8")
+        self.button = (COMPONENT / "button.py").read_text(encoding="utf-8")
+        self.init = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
+
+    def test_charge_endpoints(self):
+        self.assertIn('"/charge/Charge"', self.api)
+        self.assertIn('"/charge/StopCharge"', self.api)
+
+    def test_charge_command_params(self):
+        body = self.api.split("async def _async_charge_command")[1]
+        for param in ("deviceid", "userid", "usernickname"):
+            self.assertIn(f'"{param}"', body)
+
+    def test_button_platform_registered(self):
+        self.assertIn("Platform.BUTTON", self.init)
+
+    def test_buttons_use_serial_prefix(self):
+        self.assertIn('platform="button"', self.button)
+        prefix = util.entity_prefix(
+            "9324080003303101050349A0", "2535c329-6118-4ba1-96fc-58abbadf8d4f"
+        )
+        self.assertEqual(
+            util.entity_id_for("button", prefix, "start_charge"),
+            "button.9324080003303101050349a0_start_charge",
+        )
 
 
 class PollingTests(unittest.TestCase):

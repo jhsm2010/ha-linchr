@@ -315,3 +315,27 @@ class LinchrApi:
         payload = await self._request("POST", "/charge/SetReserveCharge", json_body=body)
         if payload.get("data") is not True:
             raise LinchrApiError(f"预约时段写入未被受理：{payload.get('message')}")
+
+    async def async_start_charge(self, device_id: str) -> None:
+        """开始充电：GET /charge/Charge?deviceid=&userid=&usernickname=。"""
+        await self._async_charge_command("/charge/Charge", device_id, "启动充电")
+
+    async def async_stop_charge(self, device_id: str) -> None:
+        """停止充电：GET /charge/StopCharge?deviceid=&userid=&usernickname=。"""
+        await self._async_charge_command("/charge/StopCharge", device_id, "停止充电")
+
+    async def _async_charge_command(self, path: str, device_id: str, action: str) -> None:
+        if self.user_uuid is None or self.nickname is None:
+            await self.async_login()
+        payload = await self._request(
+            "GET",
+            path,
+            params={
+                "deviceid": device_id,
+                "userid": self.user_uuid,
+                "usernickname": self.nickname or "",
+            },
+        )
+        if payload.get("data") is not True:
+            message = str(payload.get("message") or "设备未受理")
+            raise LinchrApiError(f"{action}失败：{message}")
