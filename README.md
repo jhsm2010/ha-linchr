@@ -2,7 +2,7 @@
 
 基于 `web.linchr.com.cn/v1/appserver/api` 的自定义集成（custom_components）。这套接口与领充 APP 使用的是同一套云端 API，登录后以 `token` 请求头访问，属于**云端轮询（cloud_polling）** 类型。
 
-当前版本（1.3.0）支持**读取状态 + 写开关与预约时段 + 开始/停止充电 + 物联网卡到期提醒 + 历年累计统计 + 充电明细折线统计**；实体 ID 固定为「序列号_键」，重命名设备也不会变。
+当前版本（1.3.1）支持**读取状态 + 写开关与预约时段 + 充电总开关 + 物联网卡到期提醒 + 历年累计统计 + 充电明细折线统计**；实体 ID 固定为「序列号_键」，重命名设备也不会变。
 
 ## 安装
 
@@ -90,14 +90,16 @@
 | --- | --- |
 | 预约开始时间 / 预约结束时间 | 写入 `POST /charge/SetReserveCharge`，改一端时另一端沿用当前值 |
 
-**按钮**
+**充电总开关（可写，`switch.charge_switch`）**
 
-| 实体 | 动作 |
+| 状态 | 含义 |
 | --- | --- |
-| 开始充电 | `GET /charge/Charge?deviceid=&userid=&usernickname=`，成功返回 `data: true` |
-| 停止充电 | `GET /charge/StopCharge?deviceid=&userid=&usernickname=` |
+| 开 | 设备回读为充电中（`power ≥ 0.1 kW` 或 `chargeStatus ∈ {1,2}`） |
+| 关 | 未充电 |
 
-指令下发后不等云端那一分钟的滞后，会在 5 秒和 20 秒各回读一次实时数据；设备不接受时（如「当前设备状态不支持停止充电」「设备未连接」）会把云端原话作为报错弹在界面上。
+打开下发 `GET /charge/Charge?deviceid=&userid=&usernickname=`，关闭下发 `GET /charge/StopCharge?…`，成功都返回 `data: true`。
+
+状态不是靠本地猜测：指令受理后先按目标状态显示 25 秒（乐观窗口），期间在 5 秒、20 秒各回读一次实时数据，设备一旦上报真实状态就覆盖。云端拒绝时（如「当前设备状态不支持停止充电」「设备未连接，请连接后启动充电!」）直接抛错并把开关打回回读到的真实位置，不会留在错误状态。
 
 ### 实体 ID 规则
 
@@ -253,7 +255,7 @@ series:
 
 ## 从 1.2.5 升级
 
-新增「开始充电 / 停止充电」两个按钮，走领充 APP 同款接口，无需额外配置或令牌。按钮的 `entity_id` 遵循序列号前缀规则：`button.<SN>_start_charge`、`button.<SN>_stop_charge`。
+新增「充电开关」一个实体（`switch.<SN>_charge_switch`），开=开始充电、关=停止充电，状态跟随设备回读。1.3.0 里那两个按钮已合并进来，升级后按钮实体会消失，请把自动化/卡片里的 `button.*_start_charge` / `button.*_stop_charge` 换成 `switch.*_charge_switch`。
 
 ## 从 1.2.4 升级
 

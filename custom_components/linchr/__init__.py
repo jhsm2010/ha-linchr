@@ -36,7 +36,6 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.SWITCH,
     Platform.TIME,
-    Platform.BUTTON,
 ]
 
 type LinchrConfigEntry = ConfigEntry[LinchrCoordinator]
@@ -80,6 +79,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LinchrConfigEntry) -> bo
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     _async_migrate_entity_ids(hass, entry)
+    _async_cleanup_removed_entities(hass, entry)
 
     # 首次配置：本地无历史缓存时后台拉取全部年份充电记录
     await coordinator.async_ensure_lifetime()
@@ -139,6 +139,22 @@ def _async_migrate_entity_ids(hass: HomeAssistant, entry: LinchrConfigEntry) -> 
             registry.async_update_entity(entity.entity_id, new_entity_id=desired)
         except ValueError as err:
             _LOGGER.warning("实体 %s 迁移到 %s 失败：%s", entity.entity_id, desired, err)
+
+
+def _async_cleanup_removed_entities(hass: HomeAssistant, entry: LinchrConfigEntry) -> None:
+    """删掉已合并的旧实体（1.3.0 的开始/停止充电按钮）。"""
+    registry = er.async_get(hass)
+    active = {platform.value for platform in PLATFORMS}
+    for entity in list(registry.entities.values()):
+        if entity.config_entry_id != entry.entry_id or entity.domain in active:
+            continue
+        if entity.domain != "button":
+            continue
+        try:
+            registry.async_remove(entity.entity_id)
+            _LOGGER.info("已移除合并进充电开关的旧实体 %s", entity.entity_id)
+        except KeyError:
+            pass
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: LinchrConfigEntry) -> None:

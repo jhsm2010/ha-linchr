@@ -45,6 +45,9 @@ RESERVE_CHARGE_TYPE = 1
 
 # 写操作后的本地乐观显示窗口（秒），等待设备回读
 WRITE_GRACE_SECONDS = 20
+# 开始/停止充电后设备状态刷新更慢，乐观窗口与回读时机单独给
+CHARGE_COMMAND_GRACE_SECONDS = 25
+CHARGE_POLL_AFTER_COMMAND = (5, 20)
 
 # 历史充电数据（全部年份）本地缓存
 STORAGE_VERSION = 1

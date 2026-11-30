@@ -42,7 +42,6 @@ class ManifestTests(unittest.TestCase):
             "binary_sensor.py",
             "switch.py",
             "time.py",
-            "button.py",
             "util.py",
             "strings.json",
             "translations/en.json",
@@ -67,10 +66,10 @@ class TranslationTests(unittest.TestCase):
             ("binary_sensor.py", "binary_sensor"),
             ("switch.py", "switch"),
             ("time.py", "time"),
-            ("button.py", "button"),
         ):
             source = (COMPONENT / module).read_text(encoding="utf-8")
             keys = set(re.findall(r'translation_key="(\w+)"', source))
+            keys |= set(re.findall(r'_attr_translation_key\s*=\s*"(\w+)"', source))
             translated = set(entity.get(platform, {}))
             self.assertEqual(keys - translated, set(), f"{platform} 缺少翻译")
             self.assertEqual(translated - keys, set(), f"{platform} 多出翻译")
@@ -106,7 +105,7 @@ class EntityIdTests(unittest.TestCase):
 class ChargeButtonTests(unittest.TestCase):
     def setUp(self):
         self.api = (COMPONENT / "api.py").read_text(encoding="utf-8")
-        self.button = (COMPONENT / "button.py").read_text(encoding="utf-8")
+        self.switch = (COMPONENT / "switch.py").read_text(encoding="utf-8")
         self.init = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
 
     def test_charge_endpoints(self):
@@ -118,17 +117,21 @@ class ChargeButtonTests(unittest.TestCase):
         for param in ("deviceid", "userid", "usernickname"):
             self.assertIn(f'"{param}"', body)
 
-    def test_button_platform_registered(self):
-        self.assertIn("Platform.BUTTON", self.init)
+    def test_no_button_platform(self):
+        self.assertNotIn("Platform.BUTTON", self.init)
+        self.assertFalse((COMPONENT / "button.py").exists())
 
-    def test_buttons_use_serial_prefix(self):
-        self.assertIn('platform="button"', self.button)
+    def test_charge_switch_reads_device_state(self):
+        self.assertIn("return gun.charging", self.switch)
+        self.assertIn('key="charge_switch"', self.switch)
+
+    def test_charge_switch_entity_id(self):
         prefix = util.entity_prefix(
             "9324080003303101050349A0", "2535c329-6118-4ba1-96fc-58abbadf8d4f"
         )
         self.assertEqual(
-            util.entity_id_for("button", prefix, "start_charge"),
-            "button.9324080003303101050349a0_start_charge",
+            util.entity_id_for("switch", prefix, "charge_switch"),
+            "switch.9324080003303101050349a0_charge_switch",
         )
 
 

@@ -142,6 +142,9 @@
       },
       "local_charging_enabled": {
         "name": "本地充电"
+      },
+      "charge_switch": {
+        "name": "充电开关"
       }
     },
     "time": {
@@ -150,14 +153,6 @@
       },
       "reserve_end": {
         "name": "预约结束时间"
-      }
-    },
-    "button": {
-      "start_charge": {
-        "name": "开始充电"
-      },
-      "stop_charge": {
-        "name": "停止充电"
       }
     }
   }
