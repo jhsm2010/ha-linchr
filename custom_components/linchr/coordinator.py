@@ -23,11 +23,13 @@ from .const import (
     CONF_USER_UUID,
     DEFAULT_HISTORY_YEARS,
     DOMAIN,
+    HEAVY_REFRESH_SECONDS,
     LIFETIME_MAX_PAGES_PER_YEAR,
     LIFETIME_REFRESH_SECONDS,
     ORDER_REFRESH_SECONDS,
     STORAGE_KEY_TEMPLATE,
     STORAGE_VERSION,
+    TRAFFIC_REFRESH_SECONDS,
 )
 from .statistics import async_import_orders
 from .util import (
@@ -59,6 +61,7 @@ class LinchrGunData:
     orders_at: datetime | None = None
     traffic: dict[str, Any] = field(default_factory=dict)
     lifetime: dict[str, Any] = field(default_factory=dict)
+    polled_at: datetime | None = None
 
     @property
     def device_id(self) -> str:
@@ -174,6 +177,8 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
         self.account_id = api.user_uuid or api.phone
         self._device_info: dict[str, dict[str, Any]] = {}
         self._orders_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
+        self._heavy_cache: dict[str, tuple[datetime, dict[str, dict[str, Any]]]] = {}
+        self._traffic_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
         self._known_ids: set[str] = set()
         self._initialized = False
         self._auth_failures = 0
@@ -329,32 +334,70 @@ class LinchrCoordinator(DataUpdateCoordinator[dict[str, LinchrGunData]]):
             self.hass.config_entries.async_update_entry(self.entry, data=data)
 
     async def _async_fetch_gun(self, device_id: str) -> LinchrGunData:
-        snapshot = await self.api.async_get_gun_snapshot(device_id)
+        # 实时数据每轮都拉；重接口与物联网卡按缓存周期取，避免把一轮扫描拖长
+        realtime_task = self.api.async_get_realtime(device_id)
+        heavy_task = self._async_heavy(device_id)
+        traffic_task = self._async_traffic(device_id)
+        orders_task = self._async_orders(device_id)
+        realtime, heavy, traffic, orders_pair = await asyncio.gather(
+            realtime_task, heavy_task, traffic_task, orders_task
+        )
+        orders, orders_at = orders_pair
         info = self._device_info[device_id]
-        orders, orders_at = await self._async_orders(device_id)
-        traffic: dict[str, Any] = {}
+        return LinchrGunData(
+            info=info,
+            realtime=realtime,
+            power_info=heavy.get("power_info", {}),
+            reserve=heavy.get("reserve", {}),
+            switches={
+                "reserve": switch_is_on(heavy.get("reserve_switch")),
+                "nofeel": switch_is_on(heavy.get("nofeel_switch")),
+                "lock": switch_is_on(heavy.get("lock_switch")),
+                "local": switch_is_on(heavy.get("local_switch")),
+            },
+            orders=orders,
+            orders_at=orders_at,
+            traffic=traffic,
+            lifetime=self.lifetime_for(device_id),
+            polled_at=datetime.now(timezone.utc),
+        )
+
+    async def _async_heavy(self, device_id: str) -> dict[str, dict[str, Any]]:
+        """周期电量/预约/开关快照，按 HEAVY_REFRESH_SECONDS 缓存。"""
+        cached = self._heavy_cache.get(device_id)
+        now = datetime.now(timezone.utc)
+        if cached and (now - cached[0]).total_seconds() < HEAVY_REFRESH_SECONDS:
+            return cached[1]
+        try:
+            snapshot = await self.api.async_get_status_snapshot(device_id)
+        except LinchrAuthError:
+            raise
+        except LinchrError as err:
+            _LOGGER.debug("读取 %s 状态快照失败：%s", device_id, err)
+            return cached[1] if cached else {}
+        self._heavy_cache[device_id] = (now, snapshot)
+        return snapshot
+
+    async def _async_traffic(self, device_id: str) -> dict[str, Any]:
+        """物联网卡到期信息，按 TRAFFIC_REFRESH_SECONDS 缓存。"""
+        cached = self._traffic_cache.get(device_id)
+        now = datetime.now(timezone.utc)
+        if cached and (now - cached[0]).total_seconds() < TRAFFIC_REFRESH_SECONDS:
+            return cached[1]
+        info = self._device_info.get(device_id) or {}
         try:
             traffic = await self.api.async_get_traffic_card(str(info.get("deviceSN") or ""))
         except LinchrAuthError:
             raise
         except LinchrError as err:
             _LOGGER.debug("读取物联网卡信息失败：%s", err)
-        return LinchrGunData(
-            info=info,
-            realtime=snapshot.get("realtime", {}),
-            power_info=snapshot.get("power_info", {}),
-            reserve=snapshot.get("reserve", {}),
-            switches={
-                "reserve": switch_is_on(snapshot.get("reserve_switch")),
-                "nofeel": switch_is_on(snapshot.get("nofeel_switch")),
-                "lock": switch_is_on(snapshot.get("lock_switch")),
-                "local": switch_is_on(snapshot.get("local_switch")),
-            },
-            orders=orders,
-            orders_at=orders_at,
-            traffic=traffic,
-            lifetime=self.lifetime_for(device_id),
-        )
+            return cached[1] if cached else {}
+        self._traffic_cache[device_id] = (now, traffic)
+        return traffic
+
+    def invalidate_device_cache(self, device_id: str) -> None:
+        """写入后清掉重接口缓存，下一轮立刻回读真值。"""
+        self._heavy_cache.pop(device_id, None)
 
     async def _async_orders(self, device_id: str) -> tuple[dict[str, Any], datetime | None]:
         cached = self._orders_cache.get(device_id)

@@ -122,6 +122,8 @@ class LinchrSwitch(LinchrEntity, SwitchEntity):
             raise HomeAssistantError(f"设置失败：{err}") from err
         self.set_pending(enabled)
         self.async_write_ha_state()
+        # 重接口有缓存，写入后先失效，下一轮立刻回读真值
+        self.coordinator.invalidate_device_cache(self._device_id)
         # 设备参数回读存在延迟（抓包中写入后立即读取仍是旧值），稍后再拉真值
         self.hass.async_create_background_task(
             self._async_delayed_refresh(), name="linchr-delayed-refresh"
@@ -130,6 +132,7 @@ class LinchrSwitch(LinchrEntity, SwitchEntity):
     async def _async_delayed_refresh(self) -> None:
         try:
             await asyncio.sleep(WRITE_GRACE_SECONDS)
+            self.coordinator.invalidate_device_cache(self._device_id)
             await self.coordinator.async_request_refresh()
         except asyncio.CancelledError:
             raise

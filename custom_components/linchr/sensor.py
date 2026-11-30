@@ -282,6 +282,7 @@ class LinchrSensor(LinchrEntity, SensorEntity):
             return None
         key = self.entity_description.key
         if key == "status":
+            polled = gun.polled_at
             return {
                 "gun_status": gun.realtime.get("gunStatus"),
                 "charge_status": gun.realtime.get("chargeStatus"),
@@ -289,6 +290,8 @@ class LinchrSensor(LinchrEntity, SensorEntity):
                 "gun_type": gun.realtime.get("gunType"),
                 "device_code": gun.realtime.get("deviceCode"),
                 "last_connect_time": gun.realtime.get("lastConnectTime"),
+                # 本地拉取时间：用于区分「集成没刷」和「云端本来就是旧数据」
+                "polled_at": polled.isoformat(timespec="seconds") if polled else None,
             }
         if key == "lifetime_energy":
             return {

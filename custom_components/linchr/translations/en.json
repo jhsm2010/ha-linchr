@@ -46,7 +46,7 @@
           "history_years": "History window (years)"
         },
         "data_description": {
-          "scan_interval": "Polling interval for realtime data, 15-600 seconds, default 60.",
+          "scan_interval": "Realtime polling interval, 10-600 seconds, default 30. Only realtime data follows this; slower-changing data is polled separately. The cloud uploads about once a minute.",
           "history_years": "Lifetime totals look-back window, default 3 years. Use 0 for every year since activation; changing it triggers a re-computation."
         }
       }

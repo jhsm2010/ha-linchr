@@ -108,6 +108,7 @@ class LinchrReserveTime(LinchrEntity, TimeEntity):
             raise HomeAssistantError(f"写入预约时段失败：{err}") from err
 
         self.set_pending(value)
+        self.coordinator.invalidate_device_cache(self._device_id)
         # 本地同步另一端的显示，避免两个实体短暂不一致
         gun.reserve.update(
             {

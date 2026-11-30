@@ -17,9 +17,15 @@ CONF_SCAN_INTERVAL = "scan_interval"
 CONF_TOKEN = "token"
 CONF_USER_UUID = "user_uuid"
 
-DEFAULT_SCAN_INTERVAL = 60
-MIN_SCAN_INTERVAL = 15
+# 扫描间隔只作用于「实时数据」这一个轻接口；重接口与物联网卡另有缓存周期
+DEFAULT_SCAN_INTERVAL = 30
+MIN_SCAN_INTERVAL = 10
 MAX_SCAN_INTERVAL = 600
+
+# 重接口（周期电量、预约、4 个开关快照）缓存时间（秒）
+HEAVY_REFRESH_SECONDS = 300
+# 物联网卡到期信息缓存时间（秒），几乎不变，没必要每轮都查
+TRAFFIC_REFRESH_SECONDS = 6 * 3600
 
 # 充电订单缓存时间（秒），订单接口较重，不跟随实时轮询
 ORDER_REFRESH_SECONDS = 900

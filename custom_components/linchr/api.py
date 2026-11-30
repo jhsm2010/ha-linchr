@@ -178,10 +178,18 @@ class LinchrApi:
         devices = payload.get("data") or []
         return [d for d in devices if isinstance(d, dict) and d.get("deviceid")]
 
-    async def async_get_gun_snapshot(self, device_id: str) -> dict[str, dict[str, Any]]:
-        """一次拉取某台桩的实时数据、周期电量、预约与四个开关。"""
+    async def async_get_realtime(self, device_id: str) -> dict[str, Any]:
+        """只读实时数据（电压/电流/功率/状态），单请求，用于高频轮询。"""
+        data = await self._get_data(
+            "/Statistics/GetChargingRealTimeData", {"deviceid": device_id}
+        )
+        if not data:
+            raise LinchrApiError("读取充电实时数据失败")
+        return data
+
+    async def async_get_status_snapshot(self, device_id: str) -> dict[str, dict[str, Any]]:
+        """周期电量、预约与四个开关，变化慢，可低频读取。"""
         paths = (
-            ("realtime", "/Statistics/GetChargingRealTimeData"),
             ("power_info", "/charge/GetPowerInfo"),
             ("reserve", "/charge/GetReserveTime"),
             ("reserve_switch", "/charge/GetReserveSwitch"),
@@ -202,8 +210,13 @@ class LinchrApi:
                 snapshot[key] = {}
                 continue
             snapshot[key] = result
-        if not snapshot.get("realtime"):
-            raise LinchrApiError("读取充电实时数据失败")
+        return snapshot
+
+    async def async_get_gun_snapshot(self, device_id: str) -> dict[str, dict[str, Any]]:
+        """一次拉取某台桩的实时数据、周期电量、预约与四个开关。"""
+        realtime = await self.async_get_realtime(device_id)
+        snapshot = await self.async_get_status_snapshot(device_id)
+        snapshot["realtime"] = realtime
         return snapshot
 
     async def async_get_orders(

@@ -101,5 +101,31 @@ class EntityIdTests(unittest.TestCase):
         self.assertLess(forward, migrate)
 
 
+class PollingTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("linchr_const", COMPONENT / "const.py")
+        assert spec and spec.loader
+        self.const = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.const)
+
+    def test_scan_interval_bounds(self):
+        c = self.const
+        self.assertLessEqual(c.MIN_SCAN_INTERVAL, c.DEFAULT_SCAN_INTERVAL)
+        self.assertLessEqual(c.DEFAULT_SCAN_INTERVAL, c.MAX_SCAN_INTERVAL)
+        self.assertLess(c.MIN_SCAN_INTERVAL, 60)  # 必须能比云端 1 分钟上报更快
+
+    def test_cache_ttls_are_slower_than_realtime(self):
+        c = self.const
+        self.assertGreaterEqual(c.HEAVY_REFRESH_SECONDS, 60)
+        self.assertGreaterEqual(c.TRAFFIC_REFRESH_SECONDS, 3600)
+        self.assertLess(c.ORDER_REFRESH_SECONDS, c.TRAFFIC_REFRESH_SECONDS)
+
+    def test_realtime_poll_is_single_request(self):
+        source = (COMPONENT / "coordinator.py").read_text(encoding="utf-8")
+        body = source.split("async def _async_fetch_gun")[1].split("async def _async_heavy")[0]
+        self.assertIn("async_get_realtime", body)
+        self.assertNotIn("async_get_status_snapshot", body)
+
+
 if __name__ == "__main__":
     unittest.main()
